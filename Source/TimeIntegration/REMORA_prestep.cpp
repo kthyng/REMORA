@@ -157,9 +157,8 @@ REMORA::prestep (int lev,
         FArrayBox fab_Wtr;
         Array4<Real const> W_tr = W;
         Array4<Real const> Wi_tr;
-        Array4<Real const> mskr;
+        Array4<Real const> const& mskr = vec_mskr[lev]->const_array(mfi);
         if (implicit_w) {
-            mskr = vec_mskr[lev]->const_array(mfi);
             fab_Wtr.resize(surroundingNodes(gbx1,2), 2, The_Async_Arena());
             split_W(gbx1D, W, fab_Wtr.array(0), fab_Wtr.array(1), Huon, Hvom, Hz, pm, pn, mskr,
                     N, dtau_pred, solverChoice.vert_adv_cu_max);
@@ -219,7 +218,6 @@ REMORA::prestep (int lev,
             const JerlovCoefficients jc = jerlov_coefficients(solverChoice.jerlov_type);
             const Real Hscale2 = one / (solverChoice.rho0 * Cp);
             Array4<Real const> const& srflx = vec_srflx[lev]->const_array(mfi);
-            Array4<Real const> const& mskr  = vec_mskr[lev]->const_array(mfi);
             Array4<Real> const& temp = S_new.array(mfi, Temp_comp);
 
             ParallelFor(surroundingNodes(bx,2), [=] AMREX_GPU_DEVICE (int i, int j, int k)
