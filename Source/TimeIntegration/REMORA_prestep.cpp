@@ -82,7 +82,9 @@ REMORA::prestep (int lev,
             vec_Wi[lev]->setVal(zero);
         }
     }
-    // The tracer predictor's time step (prestep_t_advection), which its split of W uses
+    // The tracer predictor's time step: half a step on the first step, (1 - GammaT) dt after,
+    // with GammaT = 1/6 (the weights it goes with are in prestep_t_advection). Both the
+    // predictor and its split of W use it.
     const Real dtau_pred = (iic == ntfirst) ? Real(0.5)*dt_lev : (one - one/Real(6.0))*dt_lev;
 
 #ifdef AMREX_USE_OMP
@@ -185,7 +187,7 @@ REMORA::prestep (int lev,
                                 S_new.array(mfi,i_comp), Hz, Huon, Hvom,
                                 W_tr, Wi_tr, FC, sstore, pm, pn, msku, mskv, river_pos,
                                 river_source, iic, ntfirst,
-                                nrhs, N, dt_lev);
+                                nrhs, N, dtau_pred);
         }
 
         if (implicit_w) {

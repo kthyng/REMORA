@@ -25,7 +25,8 @@ using namespace amrex;
  * @param[in   ] ntfirst         what is the first time step?
  * @param[in   ] nrhs            index of RHS component
  * @param[in   ] N               number of vertical levels
- * @param[in   ] dt_lev          time step at this level
+ * @param[in   ] dtau            the predictor's time step (prestep: dt/2 on the first step,
+ *                               (1 - 1/6) dt after)
  */
 
 void
@@ -46,7 +47,7 @@ REMORA::prestep_t_advection (int lev, const Box& tbx,
                             const Array4<int  const>& river_pos,
                             const Array4<Real const>& river_source,
                             int iic, int ntfirst, int nrhs, int N,
-                            Real dt_lev)
+                            Real dtau)
 {
     BL_PROFILE("REMORA::prestep_t_advection()");
     const Box& domain = geom[lev].Domain();
@@ -192,17 +193,17 @@ REMORA::prestep_t_advection (int lev, const Box& tbx,
     //  Time-step horizontal advection (m Tunits), then vertical advection of tracers
     //  (Tunits), imposing the artificial continuity equation through DC.
     //
-    Real cff1 = zero, cff2 = zero, cff;
+    // The step, dtau, comes from prestep; the weights of the old and current values go with it.
+    Real cff1 = zero, cff2 = zero;
+    const Real cff = dtau;
 
     Real GammaT = one/Real(6.0);
 
     if (iic==ntfirst)
     {
-        cff=Real(0.5)*dt_lev;
         cff1=one;
         cff2=zero;
     } else {
-        cff=(one-GammaT)*dt_lev;
         cff1=Real(0.5)+GammaT;
         cff2=Real(0.5)-GammaT;
     }

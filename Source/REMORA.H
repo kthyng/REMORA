@@ -1064,7 +1064,7 @@ public:
                         const amrex::Array4<int         const>& river_pos,
                         const amrex::Array4<amrex::Real const>& river_source,
                         int iic, int ntfirst, int nrhs, int N,
-                        const amrex::Real dt_lev);
+                        const amrex::Real dtau);
 
     /** \brief RHS terms for tracer */
     void rhs_t_3d (int lev,

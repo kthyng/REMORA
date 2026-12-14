@@ -119,7 +119,12 @@ REMORA::split_W (const Box& bx2d,
  *
  * with no flux through the bed and the surface. For a tracer, Hd is the thickness the
  * explicit update divided by (one made with the whole of W), so a uniform tracer stays
- * uniform. For u and v, Hd, Wi, pm and pn are averaged onto the face.
+ * uniform. For u and v, Hd, Wi, pm and pn are averaged onto the face from its two columns.
+ * rhs_uv_3d interpolates the explicit part of W onto the face with fourth-order weights
+ * instead. The implicit part is upwinded to first order, so a higher-order average would not
+ * raise the scheme's order, and the two-point one keeps each face's solve to its own two
+ * columns. So on a face the two parts do not add up exactly to a fourth-order average of the
+ * whole of W; they do where the split leaves all of W explicit.
  *
  * @param[in   ] phi_bx  box to update on
  * @param[in   ] ioff    x-direction offset: 1 for u, 0 otherwise
