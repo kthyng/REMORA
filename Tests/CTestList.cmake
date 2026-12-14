@@ -771,6 +771,27 @@ add_test_conservation(Advection_3L_conservation_control Advection_3L_conservatio
                       "remora.max_step=20 remora.do_reflux=0"
                       tracer 1e-6 above)
 
+# remora.vert_adv_implicit, forced on everywhere by Courant limits of 0.02 (the split takes
+# most of W implicitly wherever it is not zero). Upwelling with GLS goes through every path
+# the split touches: the tracer predictor and corrector, u and v, and tke and gls. Its salt is
+# uniform and has no source, so the implicit solves and the thickness they divide by must
+# keep it at 35. 100 steps: before that W is too weak for the split to matter. The _engaged test makes the option change the answer, so neither the
+# extrema test nor the conservation test below can pass because the split never engaged.
+compose_test_input(Upwelling_GLS_vert_adv_implicit Upwelling_GLS)
+add_test_extrema(Upwelling_GLS_vert_adv_implicit "remora_exec" "plt00100" 1e-9 salt 35 35)
+compose_test_input(Upwelling_GLS_vert_adv_implicit_engaged Upwelling_GLS)
+add_test_r_selfdiffer(Upwelling_GLS_vert_adv_implicit_engaged "remora_exec" "plt00100"
+    "remora.max_step=100 remora.plot_int=100 remora.vert_adv_implicit=false"
+    "remora.max_step=100 remora.plot_int=100 remora.vert_adv_implicit=true remora.vert_adv_cu_max=0.02 remora.vert_adv_cu_max_uv=0.02")
+# Three levels with refluxing, the split forced on: the tracer total must still hold.
+add_test_conservation(Advection_3L_conservation_vert_adv_implicit Advection_3L_conservation "remora_exec"
+                      "remora.max_step=20 remora.do_reflux=1 remora.reflux_clamp=0 remora.vert_adv_implicit=true remora.vert_adv_cu_max=0.02 remora.vert_adv_cu_max_uv=0.02"
+                      tracer 1e-10 below)
+compose_test_input(Advection_3L_conservation_vert_adv_implicit_engaged Advection_3L_conservation)
+add_test_r_selfdiffer(Advection_3L_conservation_vert_adv_implicit_engaged "remora_exec" "plt00020"
+    "remora.max_step=20 remora.plot_int=20 remora.vert_adv_implicit=false"
+    "remora.max_step=20 remora.plot_int=20 remora.vert_adv_implicit=true remora.vert_adv_cu_max=0.02 remora.vert_adv_cu_max_uv=0.02")
+
 # The cached coarse-fine fills, checked against a recomputation on every replay
 # (remora.cf_2d_fill_cache = 2 aborts on any difference): three levels with a regrid every
 # step, a ratio-3 nest with masks, and a patch on the periodic seam of a domain bounded by
