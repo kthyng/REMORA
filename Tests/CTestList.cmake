@@ -1884,3 +1884,25 @@ add_test_r_selfdiffer(Advection_ML_conservation_vert_adv_implicit "remora_exec" 
     "remora.max_step=20 remora.plot_int=20 remora.do_reflux=1 remora.reflux_clamp=0 remora.vert_adv_implicit=false"
     "remora.max_step=20 remora.plot_int=20 remora.do_reflux=1 remora.reflux_clamp=0 remora.vert_adv_implicit=true remora.vert_adv_cu_max=0.02 remora.vert_adv_cu_max_uv=0.02"
     CONSERVATION tracer 1e-10 below)
+
+# remora.implicit_bdrag on DogboneAnalytic, which has quadratic bottom drag. Without drag the
+# implicit bottom row reduces to the zero-flux one and prestep leaves out a zero stress, so
+# the two routes must agree. With drag the option must change the answer.
+compose_test_input(DogboneAnalytic_implicit_bdrag_no_drag DogboneAnalytic)
+add_test_r_selfcompare(DogboneAnalytic_implicit_bdrag_no_drag "remora_exec" "plt00010"
+    "remora.rdrag2=0 remora.implicit_bdrag=false"
+    "remora.rdrag2=0 remora.implicit_bdrag=true")
+compose_test_input(DogboneAnalytic_implicit_bdrag_engaged DogboneAnalytic)
+add_test_r_selfdiffer(DogboneAnalytic_implicit_bdrag_engaged "remora_exec" "plt00010"
+    "remora.implicit_bdrag=false"
+    "remora.implicit_bdrag=true")
+# A wind-driven column at 1200 s steps, where explicit drag grows without bound in the bottom
+# layer (see the input). At steady state the bottom stress r*v balances the wind, so the
+# bottom layer moves at -tau/r = -0.1/1025/1e-2 m/s whatever the drag route. The top layer's
+# -0.10130859096 is the steady state of explicit drag at 300 s steps; the two routes' steady
+# states coincide, since r*v_old = r*v_new there. Leaving the drag out of the 3D solve gives
+# -0.0556 at the top, twice the drag rate -0.1148, and keeping the explicit stress in prestep as
+# well grows without bound.
+compose_test_input(DoublyPeriodic_implicit_bdrag_long_step DoublyPeriodic)
+add_test_extrema(DoublyPeriodic_implicit_bdrag_long_step "remora_exec" "plt00288" 1e-9
+    y_velocity -0.10130859096 -0.009756097561)
