@@ -4,13 +4,13 @@
 Regression Tests
 ================
 
-CTest registers 147 tests labelled ``regression`` in a build without PnetCDF.
+CTest registers 151 tests labelled ``regression`` in a build without PnetCDF.
 
 * 24 compare a plotfile against a stored reference.
-* 48 compare model outputs across runs, including layout, option, and restart checks.
-* 8 check field extrema against reference values.
+* 50 compare model outputs across runs, including layout, option, and restart checks.
+* 9 check field extrema against reference values.
 * 10 check the structure of the refined grid.
-* 8 check how far an integrated quantity drifts during a run.
+* 9 check how far an integrated quantity drifts during a run.
 * 14 check whether the run log contains a specified message.
 * 23 check that a misconfigured input fails for the stated reason.
 * 10 run cases with built-in assertions, and 1 checks that a run writes a plotfile.
@@ -21,7 +21,7 @@ advection floors, implicit-solve floors, and the stability limiter against indep
 reference calculations. A Seamount case checks tile independence, and moving-patch
 cases check adaptive restart in lockstep and subcycling; see :ref:`gls-closure-tests`.
 
-PnetCDF builds register 160 regression tests. They add two cases that read the
+PnetCDF builds register 164 regression tests. They add two cases that read the
 refinement grid from NetCDF (see :ref:`sec:ci-tagging-tests`) and a boundary-nudging
 check. They run seven tidal boundary tests in place of the check for the error
 raised when PnetCDF support is unavailable. Three tests check NetCDF history
@@ -1041,6 +1041,39 @@ Plotfile variable tests
 +---------------------------------+----------+---------------------------------------------------------+
 
 The half values are in the top and bottom cells, whose surface and bottom w-levels start at zero.
+
+.. _sec:ci-vert-adv-implicit-tests:
+
+Implicit vertical advection tests
+---------------------------------
+
+These cover **remora.vert_adv_implicit**. Courant limits of 0.02 (**remora.vert_adv_cu_max** and
+**remora.vert_adv_cu_max_uv**) force the split on: its implicit part takes most of W wherever W is not
+zero.
+
++---------------------------------+----------+---------------------------------------------------------+
+| Test                            | nx ny nz | What it asserts                                         |
++=================================+==========+=========================================================+
+| Upwelling_GLS_vert_adv\_        | 41 80 16 | the salinity, uniform at 35 with no source, stays 35    |
+| implicit                        |          |                                                         |
+|                                 |          | to 1e-9 after 100 steps                                 |
++---------------------------------+----------+---------------------------------------------------------+
+| Upwelling_GLS_vert_adv\_        | 41 80 16 | the option changes the answer after 100 steps           |
+| implicit_engaged                |          |                                                         |
++---------------------------------+----------+---------------------------------------------------------+
+| Advection_3L_conservation\_     | 80 80 16 | with three levels and refluxing, the drift of the       |
+| vert_adv_implicit               |          |                                                         |
+|                                 |          | tracer total over 20 steps stays below 1e-10            |
++---------------------------------+----------+---------------------------------------------------------+
+| Advection_3L_conservation\_     | 80 80 16 | the option changes the answer after 20 steps            |
+| vert_adv_implicit_engaged       |          |                                                         |
++---------------------------------+----------+---------------------------------------------------------+
+
+Uniform salinity and a conserved tracer total also hold when the split never engages, so each of the
+first and third tests has an ``_engaged`` partner that fails if the option leaves the answer unchanged.
+Upwelling runs 100 steps because before that W is too weak for the split to change the answer by more
+than 1e-11. The Upwelling case uses GLS, but nothing here checks the implicit terms in the tke and gls
+solves: the salinity does not depend on them, and the ``_engaged`` test only needs the answer to change.
 
 Nightly Regression Tests on CPU
 -------------------------------

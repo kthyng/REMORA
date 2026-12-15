@@ -1523,11 +1523,12 @@ add_test_layout(GLS_MY25_layout GLS_MY25_layout remora_gls_correction
   "remora.gls_P=0 remora.gls_M=1 remora.gls_N=1 remora.omp_tile_size=1024000 1024000 1024000")
 
 # remora.vert_adv_implicit, forced on everywhere by Courant limits of 0.02 (the split takes
-# most of W implicitly wherever it is not zero). Upwelling with GLS goes through every path
-# the split touches: the tracer predictor and corrector, u and v, and tke and gls. Its salt is
-# uniform and has no source, so the implicit solves and the thickness they divide by must
-# keep it at 35. 100 steps: before that W is too weak for the split to matter. The _engaged test makes the option change the answer, so neither the
-# extrema test nor the conservation test below can pass because the split never engaged.
+# most of W implicitly wherever it is not zero). Upwelling's salt is uniform and has no source,
+# so the implicit tracer solves, and the thickness they divide by, must keep it at 35.
+# 100 steps: before that W is too weak for the split to change the answer. The _engaged tests
+# make the option change the answer, so neither the extrema test nor the conservation test
+# below can pass because the split never engaged. Nothing here checks the implicit terms in
+# the tke and gls solves: salt does not depend on them, and _engaged only needs a change.
 compose_test_input(Upwelling_GLS_vert_adv_implicit Upwelling_GLS)
 add_test_extrema(Upwelling_GLS_vert_adv_implicit "remora_exec" "plt00100" 1e-9 salt 35 35)
 compose_test_input(Upwelling_GLS_vert_adv_implicit_engaged Upwelling_GLS)

@@ -1,8 +1,7 @@
 # remora.vert_adv_implicit with Courant limits so low that the split takes most of W implicitly
-# wherever it is not zero, through the tracer predictor and corrector, u and v, and GLS.
-# Salt starts uniform at S0 = 35 and has no source, so it must stay 35. 100 steps, since W is
-# still too weak at 10 or 30 for the split to change anything beyond 1e-11; by 100 it changes
-# temperature by up to 0.035 and u by 5 %.
+# wherever it is not zero. Salt starts uniform at S0 = 35 and has no source, so it must stay 35.
+# 100 steps, since W is still too weak at 10 or 30 for the split to change anything beyond
+# 1e-11; by 100 it changes temperature by up to 0.035 and u by 5 %.
 remora.vert_adv_implicit = true
 remora.vert_adv_cu_max = 0.02
 remora.vert_adv_cu_max_uv = 0.02

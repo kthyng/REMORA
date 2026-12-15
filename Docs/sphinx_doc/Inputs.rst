@@ -2216,8 +2216,9 @@ implicit vertical advection of ucla-roms (Shchepetkin 2015, *Ocean Modelling* 91
   limit.
 - The thickness the implicit solve uses is the one the explicit update divided by, so a uniform
   tracer stays uniform.
-- Momentum takes a lower limit by default because it is stepped with AB3. GLS sees only the explicit
-  part.
+- Momentum takes a lower limit by default because it is stepped with AB3.
+- GLS advects tke and gls with the implicit part too, with first-order upwind differences in its
+  implicit vertical solve.
 
 This lets thin layers, such as those near the surface in shallow water on a strongly stretched
 grid, take a step that explicit vertical advection could not. Where the implicit part acts, it is
