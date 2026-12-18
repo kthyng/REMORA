@@ -1141,13 +1141,35 @@ Examples of Usage
 
 -  | **remora.sum_interval** = 2
    | if **remora.sum_interval** :math:`> 0` then the code computes and
-     prints certain integral quantities, such as total mass, momentum
-     and energy in the domain every **remora.sum_interval** level-0 steps.
+     prints the domain totals of the passive and biology tracers, kinetic
+     energy, potential energy and volume, and the maximum velocity, every
+     **remora.sum_interval** level-0 steps.
      In this example the code will print these quantities every two
      coarse time steps. The print statements have the form
-   | ``TIME= 1.91717746 MASS= 1.792410279e+34``
+   | ``KIN. ENG. =        213791``
    | for example. If this line is commented out or if **remora.v** :math:`<= 0`
      then it will not compute and print these quantities.
+
+Both energies are divided by :math:`\rho_0`, so their units are m\ :sup:`5` s\ :sup:`-2` and they can be
+added. Potential energy is
+
+.. math::
+   \frac{g}{\rho_0} \int \left( \int_{-h}^{\zeta} (\rho - 1000)\, z\, dz + 500\, \zeta^2 \right) dA ,
+
+which is :math:`\frac{g}{\rho_0}\int\rho z\,dV` without the constant :math:`-500\, h^2` part, so it can be
+negative and only its changes have meaning. It is often much larger than its changes: raise
+**remora.sum_precision** (default 6 digits) to resolve them. With the nonlinear equation of state
+:math:`\rho` depends on depth, so the sum of the two energies is not an exact invariant even of the
+continuous equations.
+
+With mesh refinement, both energies also depend on the resolution. Each cell holds one free-surface
+height, so a sloping surface has more :math:`\zeta^2`, and more potential energy, on finer cells. The
+total therefore changes when a refined patch is created or moves, or when a wave enters or leaves one,
+even if no energy is gained or lost. To check energy conservation, use a single level or refine the
+whole domain.
+
+The same totals go to **remora.data_log**, if set, with potential energy in the last
+column, ``poteng``.
 
 Included terms
 ==============
@@ -1879,6 +1901,10 @@ values of ROMS ``mod_scalars.F``.
 |                                  |                                      |                   |                |
 |                                  | ``LMD_SKPP``)                        |                   |                |
 +----------------------------------+--------------------------------------+-------------------+----------------+
+| **remora.kpp_bottom_layer**      | Bottom boundary layer (ROMS          | true / false      | true           |
+|                                  |                                      |                   |                |
+|                                  | ``LMD_BKPP``)                        |                   |                |
++----------------------------------+--------------------------------------+-------------------+----------------+
 | **remora.kpp_nonlocal**          | Nonlocal transport of temperature    | true / false      | true           |
 |                                  |                                      |                   |                |
 |                                  | and salinity in the surface layer    |                   |                |
@@ -1887,13 +1913,15 @@ values of ROMS ``mod_scalars.F``.
 |                                  |                                      |                   |                |
 |                                  | ``kpp_surface_layer = true``.        |                   |                |
 +----------------------------------+--------------------------------------+-------------------+----------------+
-| **remora.kpp_shapiro**           | Smooth the surface layer depth       | true / false      | false          |
+| **remora.kpp_shapiro**           | Smooth the boundary layer depths     | true / false      | false          |
 |                                  |                                      |                   |                |
 |                                  | horizontally with a Shapiro filter   |                   |                |
 |                                  |                                      |                   |                |
 |                                  | (ROMS ``LMD_SHAPIRO``). Needs        |                   |                |
 |                                  |                                      |                   |                |
-|                                  | ``kpp_surface_layer = true``.        |                   |                |
+|                                  | ``kpp_surface_layer`` or             |                   |                |
+|                                  |                                      |                   |                |
+|                                  | ``kpp_bottom_layer = true``.         |                   |                |
 +----------------------------------+--------------------------------------+-------------------+----------------+
 
 .. _list-of-parameters surface-forcing:

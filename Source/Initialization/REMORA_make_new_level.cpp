@@ -312,10 +312,14 @@ REMORA::RemakeLevel (int lev, Real time, const BoxArray& ba, const DistributionM
     MultiFab tmp_rv2d_new(convert(ba2d, IntVect(0,1,0)),dm,2,IntVect(NGROW,NGROW,0));
 
     // init_stuff replaces the level arrays; retain the old fine turbulence first.
-    Vector<std::unique_ptr<MultiFab>> old_gls;
+    Vector<std::unique_ptr<MultiFab>> old_vmix;
     if (solverChoice.vert_mixing_type == VertMixingType::GLS) {
         for (const auto& field : gls_fields()) {
-            old_gls.push_back(std::move((*field.levels)[lev]));
+            old_vmix.push_back(std::move((*field.levels)[lev]));
+        }
+    } else if (solverChoice.vert_mixing_type == VertMixingType::kpp) {
+        for (auto* field : kpp_layer_fields()) {
+            old_vmix.push_back(std::move((*field)[lev]));
         }
     }
 
@@ -368,12 +372,33 @@ REMORA::RemakeLevel (int lev, Real time, const BoxArray& ba, const DistributionM
     // init_stuff reallocated the nudging coefficients the fills below may read
     init_clim_nudg_coeff(lev);
 
+    // Bathymetry and free surface before every boundary fill: for every field,
+    // fill_from_bdyfiles indexes h and zeta with an MFIter over this level's new BoxArray,
+    // but h is still on the old one, and init_stuff left zeta unset. MakeNewLevelFromCoarse
+    // can set them after its 3D state fills because both are already allocated on the new
+    // BoxArray there.
+    if (lev > hires_grid_level) {
+        FillPatch(lev, time, tmp_h, GetVecOfPtrs(vec_h), foextrap_periodic_bc(), BdyVars::null,0,false,false);
+        FillPatch(lev, time, tmp_h, GetVecOfPtrs(vec_h), foextrap_periodic_bc(), BdyVars::null,1,false,false);
+        std::swap(tmp_h,           *vec_h[lev]);
+    } else {
+        // Swap first: set_bathymetry_averaged_down fills vec_h[lev] in place, so vec_h[lev]
+        // must already be on the new BoxArray. The old contents are not needed, because the
+        // data come from vec_h_full_domain.
+        std::swap(tmp_h,           *vec_h[lev]);
+        set_bathymetry_averaged_down(lev);
+    }
+
+    FillPatch(lev, time, tmp_Zt_avg1_new, GetVecOfPtrs(vec_Zt_avg1), zeta_bc(), BdyVars::null,0,true,false);
+    std::swap(tmp_Zt_avg1_new, *vec_Zt_avg1[lev]);
+    bool apply_eminusp = false;
+    set_zeta_to_Ztavg(lev,apply_eminusp);
+
     // This will fill the temporary MultiFabs with data from previous fine data as well as coarse where needed
     FillPatch(lev, time, tmp_cons_new, cons_new, BCVars::cons_bc, BdyVars::t,0,true,false,0,0,zero,tmp_cons_new);
     FillPatch(lev, time, tmp_xvel_new, xvel_new, xvel_bc(), BdyVars::u,0,true,false,0,0,zero,tmp_xvel_new);
     FillPatch(lev, time, tmp_yvel_new, yvel_new, yvel_bc(), BdyVars::v,0,true,false,0,0,zero,tmp_yvel_new);
     FillPatch(lev, time, tmp_zvel_new, zvel_new, zvel_bc(), BdyVars::null,0,true,false);
-    FillPatch(lev, time, tmp_Zt_avg1_new, GetVecOfPtrs(vec_Zt_avg1), zeta_bc(), BdyVars::null,0,true,false);
 
     for (int icomp=0; icomp<3; icomp++) {
         FillPatch(lev, time, tmp_ubar_new, GetVecOfPtrs(vec_ubar), ubar_bc(), bdy_ubar(), icomp,false,false);
@@ -405,7 +430,6 @@ REMORA::RemakeLevel (int lev, Real time, const BoxArray& ba, const DistributionM
     std::swap(tmp_yvel_old, *yvel_old[lev]);
     std::swap(tmp_zvel_new, *zvel_new[lev]);
     std::swap(tmp_zvel_old, *zvel_old[lev]);
-    std::swap(tmp_Zt_avg1_new, *vec_Zt_avg1[lev]);
     std::swap(tmp_ubar_new,    *vec_ubar[lev]);
     std::swap(tmp_vbar_new,    *vec_vbar[lev]);
     std::swap(tmp_ru_new,    *vec_ru[lev]);
@@ -413,32 +437,14 @@ REMORA::RemakeLevel (int lev, Real time, const BoxArray& ba, const DistributionM
     std::swap(tmp_ru2d_new,    *vec_ru2d[lev]);
     std::swap(tmp_rv2d_new,    *vec_rv2d[lev]);
 
-    // Handle bathymetry separately
-    if (lev > hires_grid_level) {
-        FillPatch(lev, time, tmp_h, GetVecOfPtrs(vec_h), foextrap_periodic_bc(), BdyVars::null,0,false,false);
-        FillPatch(lev, time, tmp_h, GetVecOfPtrs(vec_h), foextrap_periodic_bc(), BdyVars::null,1,false,false);
-        std::swap(tmp_h,           *vec_h[lev]);
-    } else {
-        // Swap first: vec_h[lev] is still on the pre-regrid BoxArray at this point, and the
-        // branch above is what moves it onto the new one. set_bathymetry_averaged_down takes
-        // its data from vec_h_full_domain rather than from the old grids, so the old contents
-        // are not needed -- but its FillPatch uses the land masks, which init_masks has
-        // already rebuilt on the new BoxArray, so leaving vec_h[lev] on the old one mixes two
-        // BoxArrays inside REMORAPhysBCFunct.
-        std::swap(tmp_h,           *vec_h[lev]);
-        set_bathymetry_averaged_down(lev);
-    }
-
     t_new[lev] = time;
     t_old[lev] = time - bogus_large_value;
 
     stretch_transform(lev);
 
-    init_set_vmix(lev, true, time, old_gls);
+    init_set_vmix(lev, true, time, old_vmix);
     set_hmixcoef(lev);
     set_coriolis(lev);
-    bool apply_eminusp = false;
-    set_zeta_to_Ztavg(lev,apply_eminusp);
 
 #ifdef REMORA_USE_NETCDF
     if (solverChoice.do_rivers) {
@@ -631,6 +637,7 @@ void REMORA::resize_stuff(int lev)
     vec_alfaobeta.resize(lev+1);
     vec_pden.resize(lev+1);
     vec_hsbl.resize(lev+1);
+    vec_hbbl.resize(lev+1);
     vec_ghats.resize(lev+1);
 
     vec_DUon.resize(lev+1);
@@ -887,20 +894,28 @@ void REMORA::init_stuff (int lev, const BoxArray& ba, const DistributionMapping&
     if (solverChoice.vert_mixing_type == VertMixingType::kpp && solverChoice.kpp_ddmix) {
         vec_alfaobeta[lev].reset(new MultiFab(ba,dm,1,IntVect(NGROW,NGROW,0)));
     }
-    if (solverChoice.vert_mixing_type == VertMixingType::kpp && solverChoice.kpp_surface_layer) {
+    if (solverChoice.vert_mixing_type == VertMixingType::kpp &&
+        (solverChoice.kpp_surface_layer || solverChoice.kpp_bottom_layer)) {
         vec_pden[lev].reset(new MultiFab(ba,dm,1,IntVect(NGROW,NGROW,0)));
-        // As in ROMS, the first step starts from a boundary layer of zero depth
-        vec_hsbl[lev].reset(new MultiFab(ba2d,dm,1,IntVect(NGROW,NGROW,0)));
-        vec_hsbl[lev]->setVal(zero);
         // The bulk fluxes allocate the surface alpha and beta when they are on
         if (!solverChoice.bulk_fluxes && !solverChoice.atm2ocn_flux_mode) {
             vec_alpha[lev].reset(new MultiFab(ba2d,dm,1,IntVect(NGROW,NGROW,0)));
             vec_beta[lev].reset(new MultiFab(ba2d,dm,1,IntVect(NGROW,NGROW,0)));
         }
+    }
+    if (solverChoice.vert_mixing_type == VertMixingType::kpp && solverChoice.kpp_surface_layer) {
+        // As in ROMS, the first step starts from a boundary layer of zero depth
+        vec_hsbl[lev].reset(new MultiFab(ba2d,dm,1,IntVect(NGROW,NGROW,0)));
+        vec_hsbl[lev]->setVal(zero);
         if (solverChoice.kpp_nonlocal) {
             vec_ghats[lev].reset(new MultiFab(convert(ba,IntVect(0,0,1)),dm,NAT,IntVect(0,0,0)));
             vec_ghats[lev]->setVal(zero);
         }
+    }
+    if (solverChoice.vert_mixing_type == VertMixingType::kpp && solverChoice.kpp_bottom_layer) {
+        // As in ROMS, the first step starts from a bottom boundary layer whose top is at z = 0
+        vec_hbbl[lev].reset(new MultiFab(ba2d,dm,1,IntVect(NGROW,NGROW,0)));
+        vec_hbbl[lev]->setVal(zero);
     }
 
     if (solverChoice.vert_mixing_type == VertMixingType::GLS) {
@@ -1088,19 +1103,22 @@ REMORA::set_grid_scale (int lev)
             // FillCoarsePatch, whose boundary condition would put the ghost cells outside the
             // domain on top of the edge; longitude (degrees) and angle (radians) wrap. The
             // ghost cells across a periodic edge are then refilled from the valid cells,
-            // wrapped as on level 0.
-            struct Coord { Vector<std::unique_ptr<MultiFab>>* vec; Real period; };
-            for (const Coord& c : { Coord{&vec_lonr,   Real(360.0)},
-                                    Coord{&vec_latr,   Real(0.0)},
-                                    Coord{&vec_angler, Real(2.0) * PI} })
+            // wrapped as on level 0. The psi-point longitude and latitude, laid out like
+            // vec_xp, are the cell corners a coupling driver remaps on.
+            struct Coord { Vector<std::unique_ptr<MultiFab>>* vec; Real period; const MultiFab* layout; };
+            for (const Coord& c : { Coord{&vec_lonr,   Real(360.0),     vec_xr[lev].get()},
+                                    Coord{&vec_latr,   Real(0.0),       vec_xr[lev].get()},
+                                    Coord{&vec_angler, Real(2.0) * PI,  vec_xr[lev].get()},
+                                    Coord{&vec_lonp,   Real(360.0),     vec_xp[lev].get()},
+                                    Coord{&vec_latp,   Real(0.0),       vec_xp[lev].get()} })
             {
                 auto& vec = *c.vec;
                 if (vec[lev-1] == nullptr) {
                     vec[lev].reset();
                     continue;
                 }
-                vec[lev].reset(new MultiFab(vec_xr[lev]->boxArray(), vec_xr[lev]->DistributionMap(),
-                                            1, vec_xr[lev]->nGrowVect()));
+                vec[lev].reset(new MultiFab(c.layout->boxArray(), c.layout->DistributionMap(),
+                                            1, c.layout->nGrowVect()));
                 interp_staggered_coords_from_coarse(lev, *vec[lev], *vec[lev-1], c.period);
                 vec[lev]->FillBoundary(geom[lev].periodicity());
             }
@@ -1652,6 +1670,63 @@ REMORA::remap_gls_state (int lev, Real time,
                 // Nodal interpolation can leave seam ghosts different from their images.
                 dst_alias.FillBoundary(geom[lev].periodicity());
             }
+        }
+
+        if (field.has_history) {
+            // Coarse-to-fine interpolation can undershoot the physical floors. The
+            // corrector uses both history fields in fractional powers and denominators.
+            // Floor the ghost copies too so prestep advection uses the same values
+            // on both sides of each shared box face.
+            const Real minimum = field.levels == &vec_tke ? solverChoice.gls_Kmin
+                                                          : solverChoice.gls_Pmin;
+            const auto& state = dst.arrays();
+            ParallelFor(dst, dst.nGrowVect(), 2,
+                        [=] AMREX_GPU_DEVICE (int box, int i, int j, int k, int comp) noexcept
+            {
+                Real& value = state[box](i,j,k,comp);
+                value = std::max(value, minimum);
+            });
+            Gpu::streamSynchronize();
+        }
+    }
+}
+
+/** The KPP boundary layer heights in use, hsbl and hbbl, which each step reads from the last. */
+Vector<Vector<std::unique_ptr<MultiFab>>*>
+REMORA::kpp_layer_fields ()
+{
+    Vector<Vector<std::unique_ptr<MultiFab>>*> fields;
+    if (solverChoice.kpp_surface_layer) { fields.push_back(&vec_hsbl); }
+    if (solverChoice.kpp_bottom_layer)  { fields.push_back(&vec_hbbl); }
+    return fields;
+}
+
+/**
+ * Carry the KPP boundary layer heights through a level creation or remake: from the old fine
+ * level where it had cells, and interpolated from the coarse level elsewhere.
+ *
+ * @param[in   ] lev       fine level being filled
+ * @param[in   ] time      regrid time
+ * @param[in   ] old_fine  retained fine fields, or an empty vector for a new level
+ */
+void
+REMORA::remap_kpp_state (int lev, Real time,
+                         const Vector<std::unique_ptr<MultiFab>>& old_fine)
+{
+    const auto fields = kpp_layer_fields();
+    for (int n = 0; n < fields.size(); ++n) {
+        auto& levels = *fields[n];
+        // The interpolation reads coarse ghost cells beyond walls, which a step fills only
+        // with the Shapiro filter on
+        FillPatch(lev-1, time, *levels[lev-1], GetVecOfPtrs(levels), foextrap_periodic_bc());
+        if (old_fine.empty()) {
+            FillCoarsePatch(lev, time, levels[lev].get(), levels[lev-1].get(),
+                            foextrap_periodic_bc());
+        } else {
+            Vector<MultiFab*> sources(lev+1, nullptr);
+            sources[lev-1] = levels[lev-1].get();
+            sources[lev] = old_fine[n].get();
+            FillPatch(lev, time, *levels[lev], sources, foextrap_periodic_bc());
         }
     }
 }

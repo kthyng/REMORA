@@ -388,7 +388,7 @@ void
 REMORA::WriteAtIntermediateTime(int step, amrex::Real cur_time)
 {
     if ( (plot_int > 0      && (step+1 - last_plot_file_step) == plot_int         ) ||
-         (plot_int_time > 0 && (cur_time >= (last_plot_file_time + plot_int_time))) )
+         (plot_int_time > 0 && output_interval_elapsed(cur_time, last_plot_file_time, plot_int_time)) )
     {
         last_plot_file_step = step+1;
         last_plot_file_time = cur_time;
@@ -406,6 +406,18 @@ REMORA::WriteAtIntermediateTime(int step, amrex::Real cur_time)
 }
 
 /**
+ * @param[in] cur_time   time at the end of a coarse step
+ * @param[in] last_time  time of the last output
+ * @param[in] interval   time between outputs
+ */
+bool
+REMORA::output_interval_elapsed (Real cur_time, Real last_time, Real interval) const
+{
+    // cur_time is a sum of time steps, so round-off can leave it just short of the interval
+    return cur_time >= last_time + interval - Real(1.e-3)*dt[0];
+}
+
+/**
  * @param[in] step      coarse step just taken, counting from 0
  * @param[in] cur_time  time at the end of that step
  */
@@ -413,7 +425,7 @@ bool
 REMORA::checkpoint_due (int step, Real cur_time) const
 {
     return (check_int > 0 && (step+1 - last_check_file_step) == check_int)
-        || (check_int_time > 0 && cur_time >= (last_check_file_time + check_int_time));
+        || (check_int_time > 0 && output_interval_elapsed(cur_time, last_check_file_time, check_int_time));
 }
 
 /**
@@ -642,6 +654,7 @@ REMORA::InitData ()
     {
         WriteCheckpointFile();
         last_check_file_step = 0;
+        last_check_file_time = t_new[0];
     }
 
     // plot_file_on_restart currently always 1
@@ -653,6 +666,7 @@ REMORA::InitData ()
             WritePlotFile(istep[0]);
             history_count++;
             last_plot_file_step = istep[0];
+            last_plot_file_time = t_new[0];
         }
     }
 
@@ -1160,7 +1174,7 @@ REMORA::set_coriolis(int lev) {
  * Initialize vertical mixing at startup or transfer its state through a regrid.
  *
  * @param[in   ] lev       level to initialize
- * @param[in   ] regrid    transfer GLS state instead of initializing the closure
+ * @param[in   ] regrid    transfer GLS or KPP state instead of initializing the closure
  * @param[in   ] time      regrid time
  * @param[in   ] old_fine  retained fine fields, or an empty vector for a new level
  */
@@ -1181,6 +1195,9 @@ REMORA::init_set_vmix (int lev, bool regrid, Real time,
     } else if (solverChoice.vert_mixing_type == VertMixingType::kpp) {
         // Use background values until the first step computes the coefficients.
         set_vmix_background(lev);
+        if (regrid) {
+            remap_kpp_state(lev, time, old_fine);
+        }
     } else {
         Abort("Don't know this vertical mixing type");
     }
@@ -1963,13 +1980,13 @@ REMORA::set_smflux(int lev)
             // follows the rotation) and, outside the domain, from the boundary fill.
             ensure_stress_rho_arrays(lev);
             smflux_data_from_file->update_interpolated_to_time(model_time(t_old[lev]), lev,
-                vec_sustr_rho[lev].get(), vec_svstr_rho[lev].get(), geom, ref_ratio);
+                vec_sustr_rho[lev].get(), vec_svstr_rho[lev].get(), geom, ref_ratio, true);
             rho_vector_to_grid_axes(lev, vec_sustr_rho, vec_svstr_rho,
                                     smflux_data_from_file->earth_frame(), lev > 0);
             average_stress_to_faces(lev, *vec_sustr_rho[lev], *vec_svstr_rho[lev]);
         } else {
             smflux_data_from_file->update_interpolated_to_time(model_time(t_old[lev]), lev,
-                vec_sustr[lev].get(), vec_svstr[lev].get(), geom, ref_ratio);
+                vec_sustr[lev].get(), vec_svstr[lev].get(), geom, ref_ratio, true);
         }
         FillPatch(lev, t_old[lev], *vec_sustr[lev], GetVecOfPtrs(vec_sustr), foextrap_periodic_bc(), BdyVars::null,0,false,false);
         FillPatch(lev, t_old[lev], *vec_svstr[lev], GetVecOfPtrs(vec_svstr), foextrap_periodic_bc(), BdyVars::null,0,false,false);
@@ -2107,10 +2124,11 @@ REMORA::set_surface_state (int lev)
 
 #ifdef REMORA_USE_NETCDF
     // Read a field for this level, then fill its ghost cells; split so that the winds can
-    // be rotated in between.
+    // be rotated in between. Every read below is followed by a FillPatch of the field.
     auto read_from_netcdf = [&](std::unique_ptr<NCTimeSeries>& data_from_file,
                                 Vector<std::unique_ptr<MultiFab>>& mf_vec) {
-        data_from_file->update_interpolated_to_time(model_time(t_old[lev]), lev, mf_vec[lev].get(), geom, ref_ratio);
+        data_from_file->update_interpolated_to_time(model_time(t_old[lev]), lev, mf_vec[lev].get(),
+                                                    geom, ref_ratio, true);
     };
     auto fill_ghosts = [&](Vector<std::unique_ptr<MultiFab>>& mf_vec) {
         FillPatch(lev, t_old[lev], *mf_vec[lev], GetVecOfPtrs(mf_vec),
@@ -2128,7 +2146,7 @@ REMORA::set_surface_state (int lev)
     const bool v_from_driver = driver_atmos_state_from_driver[AtmosState::Vwind];
     if (wind_data_from_file && !u_from_driver && !v_from_driver) {
         wind_data_from_file->update_interpolated_to_time(model_time(t_old[lev]), lev,
-            vec_uwind[lev].get(), vec_vwind[lev].get(), geom, ref_ratio);
+            vec_uwind[lev].get(), vec_vwind[lev].get(), geom, ref_ratio, true);
         rho_vector_to_grid_axes(lev, vec_uwind, vec_vwind, wind_data_from_file->earth_frame(), true);
     } else if (wind_data_from_file && u_from_driver != v_from_driver) {
         if (wind_data_from_file->earth_frame() && vec_angler[lev] != nullptr) {
@@ -2138,7 +2156,8 @@ REMORA::set_surface_state (int lev)
         }
         auto& mf_vec = u_from_driver ? vec_vwind : vec_uwind;
         wind_data_from_file->component(u_from_driver ? 1 : 0)
-            .update_interpolated_to_time(model_time(t_old[lev]), lev, mf_vec[lev].get(), geom, ref_ratio);
+            .update_interpolated_to_time(model_time(t_old[lev]), lev, mf_vec[lev].get(), geom,
+                                         ref_ratio, true);
         fill_ghosts(mf_vec);
     } else if (!wind_data_from_file) {
         if (Uwind_data_from_file && !u_from_driver) {

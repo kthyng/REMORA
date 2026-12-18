@@ -4,32 +4,33 @@
 Regression Tests
 ================
 
-CTest registers 151 tests labelled ``regression`` in a build without PnetCDF.
+CTest labels these tests ``regression``. In a build without PnetCDF, they
 
-* 24 compare a plotfile against a stored reference.
-* 50 compare model outputs across runs, including layout, option, and restart checks.
-* 9 check field extrema against reference values.
-* 10 check the structure of the refined grid.
-* 9 check how far an integrated quantity drifts during a run.
-* 14 check whether the run log contains a specified message.
-* 23 check that a misconfigured input fails for the stated reason.
-* 10 run cases with built-in assertions, and 1 checks that a run writes a plotfile.
-* 1 checks GLS flux and stability arithmetic.
+* compare a plotfile against a stored reference;
+* compare model outputs across runs, including layout, option, and restart checks;
+* check field extrema against reference values;
+* check the structure of the refined grid;
+* check how far an integrated quantity drifts during a run;
+* check whether the run log contains a specified message;
+* check that a misconfigured input fails for the stated reason;
+* run cases with built-in assertions, or check that a run writes a plotfile; or
+* check GLS flux and stability arithmetic.
 
 The GLS correction checks additionally test upstream fluxes, thickness-weighted
 advection floors, implicit-solve floors, and the stability limiter against independent
 reference calculations. A Seamount case checks tile independence, and moving-patch
-cases check adaptive restart in lockstep and subcycling; see :ref:`gls-closure-tests`.
+cases check adaptive restart in lockstep and subcycling. ``GLS_regrid_floors``
+checks the turbulence floors in valid and ghost cells after ratio-five remapping.
+See :ref:`gls-closure-tests`.
 
-PnetCDF builds register 164 regression tests. They add two cases that read the
-refinement grid from NetCDF (see :ref:`sec:ci-tagging-tests`) and a boundary-nudging
-check. They run seven tidal boundary tests in place of the check for the error
-raised when PnetCDF support is unavailable. Three tests check NetCDF history
-output (see :ref:`sec:ci-netcdf-output-tests`).
+PnetCDF builds add cases that read the refinement grid from NetCDF (see
+:ref:`sec:ci-tagging-tests`), a boundary-nudging check, and checks of NetCDF history output
+(see :ref:`sec:ci-netcdf-output-tests`). They run tidal boundary tests in place of the check for
+the error raised when PnetCDF support is unavailable.
 
 PnetCDF builds configured with ``-DREMORA_DATA_DIR=<path>``, a checkout of
-`REMORA-data <https://github.com/remora-ocean/REMORA-data>`_, add twelve more that read its
-IdealMiniGrid files (see :ref:`sec:ci-netcdf-data-tests`).
+`REMORA-data <https://github.com/remora-ocean/REMORA-data>`_, also add tests that read its
+IdealMiniGrid, IdealRivGrid, BioToy and Dogbone files (see :ref:`sec:ci-netcdf-data-tests`).
 
 The unit tests include ``DateClock``, ``LatLonRegrid``, ``BoundaryInterp``, ``StaggeredBilinear``,
 ``KPP``, ``Shortwave``, ``BiologyInterface``, ``TideMath`` and ``GLS_math``.
@@ -540,6 +541,12 @@ control, above it. The bounds come from measurement.
 |                                       |            |                                                |
 |                                       | volume     |                                                |
 +---------------------------------------+------------+------------------------------------------------+
+| DogboneAnalytic_energy                | kinetic +  | on one level without drag or mixing, the sum   |
+|                                       |            |                                                |
+|                                       | potential  | drifts below 1e-4 while potential energy alone |
+|                                       |            |                                                |
+|                                       | energy     | drifts above 5e-3                              |
++---------------------------------------+------------+------------------------------------------------+
 | DogboneAnalytic_ML_conservation       | volume     | the default subcycling path drifts below 1e-7  |
 +---------------------------------------+------------+------------------------------------------------+
 | DogboneAnalytic_ML_conservation_cons  | volume     | with the two ghost-band free-surface options   |
@@ -647,6 +654,14 @@ ring is read.
 | restart                         |          |                                                         |
 |                                 |          | where the continuous run does                           |
 +---------------------------------+----------+---------------------------------------------------------+
+| DogboneAnalytic_check_int_time  | 42 15 16 | with 0.3 s steps and ``remora.check_int_time = 1.5``,   |
+|                                 |          |                                                         |
+|                                 |          | checkpoints are 5 steps apart, and a run restarted from |
+|                                 |          |                                                         |
+|                                 |          | the one at step 10 finishes where the continuous run    |
+|                                 |          |                                                         |
+|                                 |          | does                                                    |
++---------------------------------+----------+---------------------------------------------------------+
 | DogboneAnalytic_MLmaskring      | 42 15 16 | a refined patch against the walls, with its mask        |
 |                                 |          |                                                         |
 |                                 |          | injected from level 0, agrees with the same run with    |
@@ -689,6 +704,10 @@ assertion is that they agree and neither needs a stored reference.
 |                                 |          | whether ``v`` and ``vbar`` are outflow or slip walls,   |
 |                                 |          |                                                         |
 |                                 |          | since both give the tangential component ``foextrap``   |
++---------------------------------+----------+---------------------------------------------------------+
+| BC_symmetry                     | 81 81 16 | symmetry sides and periodic sides give the same answer  |
+|                                 |          |                                                         |
+|                                 |          | for a diffusing tracer bump centred in the domain       |
 +---------------------------------+----------+---------------------------------------------------------+
 | BC_flather_no_zeta_data         | 54 108 4 | a Flather side whose ``zeta`` condition reads no        |
 |                                 |          |                                                         |
@@ -780,8 +799,8 @@ NetCDF files in REMORA-data's ``IdealMiniGrid`` directory. They are registered o
 builds whose ``REMORA_DATA_DIR`` holds that directory; the PnetCDF PR workflow makes a sparse
 clone of it. Each test is an input from ``Exec/IdealMiniGrid`` with the additions in its test
 directory, and runs 100 steps, as in the nightly suite, unless the table says otherwise. All but
-``IdealMiniGrid_restart`` and ``IdealMiniGridClim_ML`` compare the final plotfile against a
-stored reference.
+``IdealMiniGrid_restart``, ``IdealMiniGrid_frc_latlon``, ``IdealMiniGridClim_ML`` and
+``IdealMiniGrid_ML_restart_layout`` compare the final plotfile against a stored reference.
 
 +---------------------------------+----------+---------------------------------------------------------+
 | Test                            | n_cell   | Covers                                                  |
@@ -806,6 +825,13 @@ stored reference.
 +---------------------------------+----------+---------------------------------------------------------+
 | IdealMiniGridWind               | 10 16 20 | wind stress from a forcing file (``inputs_frc``)        |
 +---------------------------------+----------+---------------------------------------------------------+
+| IdealMiniGrid_frc_latlon        | 10 16 20 | wind and air temperature on a lat-lon grid, interpolated|
+|                                 |          | to a rotated grid and turned to its directions, agree   |
+|                                 |          | with the same forcing on the model grid; the lat-lon    |
+|                                 |          | records are in two files with a NaN ``_FillValue``;     |
+|                                 |          | 10 steps                                                |
+|                                 |          | (``inputs_frc_latlon``, files in ``Tests/test_files``)  |
++---------------------------------+----------+---------------------------------------------------------+
 | IdealMiniGridClim               | 10 16 20 | climatology nudging, with the climatology and nudging   |
 |                                 |          | coefficients from files (``inputs_clim_nudg``)          |
 +---------------------------------+----------+---------------------------------------------------------+
@@ -821,16 +847,72 @@ stored reference.
 | IdealMiniGrid_synth_hires       | 10 10 4  | grid and initial state read on level 1 and averaged     |
 |                                 |          | down (``inputs_synth_hires``)                           |
 +---------------------------------+----------+---------------------------------------------------------+
+| IdealMiniGrid_ML_restart_layout | 10 16 20 | a refined patch on the West boundary, with Flather      |
+|                                 |          | boundaries (``inputs_chapman_flather``), restarted from |
+|                                 |          | step 5 twice with smaller boxes and remade on them at   |
+|                                 |          | the first regrid; 10 steps; the two restarted runs must |
+|                                 |          | agree bitwise in the plotfile and checkpoint, and match |
+|                                 |          | the continuous run's plotfile to 6 % of each maximum    |
++---------------------------------+----------+---------------------------------------------------------+
+
+The IdealRivGrid tests read rivers, along with the grid, initial state and boundary data, from
+REMORA-data's ``IdealRivGrid`` directory: five sources of fresh water in an ocean of uniform
+temperature and salinity that stays at rest without them. They are registered when
+``REMORA_DATA_DIR`` holds that directory, which the PnetCDF PR workflow also clones. Each runs
+``Exec/IdealRivGrid/inputs`` for 100 steps. The rivers are as warm as the ocean, so these tests do
+not check that river temperature is read.
+
++---------------------------------+----------+---------------------------------------------------------+
+| Test                            | n_cell   | Covers                                                  |
++=================================+==========+=========================================================+
+| IdealRivGrid                    | 10 16 20 | rivers from a file, against a stored reference          |
++---------------------------------+----------+---------------------------------------------------------+
+| IdealRivGrid_restart            | 10 16 20 | a restart from step 50 reproduces the continuous run    |
++---------------------------------+----------+---------------------------------------------------------+
+| IdealRivGrid_no_rivers          | 10 16 20 | turning the rivers off with ``remora.do_rivers=false``  |
+|                                 |          | changes the answer                                      |
++---------------------------------+----------+---------------------------------------------------------+
+
+The BioToy tests run ``Exec/BioToy/inputs``, Fennel biology with carbon, denitrification and
+sediment, on REMORA-data's ``BioToy`` files: the grid, the initial state including the biology
+tracers, and bulk-flux forcing that varies only in time. They are registered when
+``REMORA_DATA_DIR`` holds that directory, which the PnetCDF PR workflow also clones.
+
++---------------------------------+----------+---------------------------------------------------------+
+| Test                            | n_cell   | Covers                                                  |
++=================================+==========+=========================================================+
+| BioToy                          | 4 4 30   | 100 steps, against a stored reference                   |
++---------------------------------+----------+---------------------------------------------------------+
+| BioToy_restart                  | 4 4 30   | a restart from step 50 reproduces the continuous run    |
++---------------------------------+----------+---------------------------------------------------------+
+| BioToy_init                     | 4 4 30   | the initial temperature, salinity and Fennel tracers    |
+|                                 |          | have the extrema of the initial-state file              |
++---------------------------------+----------+---------------------------------------------------------+
+
+The Dogbone tests run ``Exec/Dogbone/inputs`` for 10 steps on REMORA-data's ``Dogbone`` grid and
+initial state, and require the run to agree with ``DogboneAnalytic``, which sets up the same
+channel analytically (``analytic.i`` in the test directory). They are registered when
+``REMORA_DATA_DIR`` holds that directory, which the PnetCDF PR workflow also clones.
+
++---------------------------------+----------+---------------------------------------------------------+
+| Test                            | n_cell   | Covers                                                  |
++=================================+==========+=========================================================+
+| Dogbone                         | 42 15 10 | grid metrics, depth, mask and initial state from files  |
++---------------------------------+----------+---------------------------------------------------------+
+| Dogbone_ML                      | 42 15 10 | the same with a level refined by 3 where the flow is    |
+|                                 |          | fast, whose metrics come from level 0                   |
++---------------------------------+----------+---------------------------------------------------------+
 
 .. _sec:ci-netcdf-output-tests:
 
 NetCDF output tests
 -------------------
 
-These write the masked ``DogboneAnalytic_maskring`` case as a NetCDF history file
-(``remora.plotfile_type = netcdf``) with three records, at steps 0, 5 and 10, and compare history
-files with PnetCDF's ``ncmpidiff`` (see :ref:`Testing`). They run in every PnetCDF build where CMake
-finds ``ncmpidiff``, and need no REMORA-data files.
+These write the masked ``DogboneAnalytic_maskring`` case, or a version of the two-level
+``DogboneAnalytic_MLmask_rr2`` case with moving water, as NetCDF history files
+(``remora.plotfile_type = netcdf``). All but ``DogboneAnalytic_nc_chunks`` compare history files with
+PnetCDF's ``ncmpidiff`` (see :ref:`Testing`). They run in every PnetCDF build where CMake finds
+``ncmpidiff`` and ``ncmpidump``, and need no REMORA-data files.
 
 +------------------------------------+----------+------------------------------------------------------+
 | Test                               | nx ny nz | What it asserts                                      |
@@ -844,6 +926,22 @@ finds ``ncmpidiff``, and need no REMORA-data files.
 | DogboneAnalytic_nc_history_restart | 42 15 16 | a run restarted from its step-5 checkpoint continues |
 |                                    |          | the history file at the right record and ends with   |
 |                                    |          | the continuous run's file                            |
++------------------------------------+----------+------------------------------------------------------+
+| DogboneAnalytic_nc_plot_int_time   | 42 15 16 | over 15 steps, output every 1.5 s of model time      |
+|                                    |          | (``remora.plot_int_time``) writes the same file as   |
+|                                    |          | output every 5 steps of 0.3 s                        |
++------------------------------------+----------+------------------------------------------------------+
+| DogboneAnalytic_nc_chunks          | 42 15 16 | with ``remora.chunk_history_file`` and two records   |
+|                                    |          | to a file, 15 steps write the records at 0 and 30 s  |
+|                                    |          | to the first file and those at 60 and 90 s to the    |
+|                                    |          | second (``ocean_time`` read with ``ncmpidump``)      |
++------------------------------------+----------+------------------------------------------------------+
+| DogboneAnalytic_ML_nc_history      | 42 15 4  | the refined level's file, which covers the whole     |
+|                                    |          | domain at that level's resolution with the cells     |
+|                                    |          | the patch misses filled, matches a stored reference  |
++------------------------------------+----------+------------------------------------------------------+
+| DogboneAnalytic_ML_nc_history_mgs8 | 42 15 4  | splitting both levels into boxes of at most 8 cells  |
+|                                    |          | a side leaves the refined level's file unchanged     |
 +------------------------------------+----------+------------------------------------------------------+
 
 
@@ -981,6 +1079,34 @@ replaces the interior coefficients wherever the shear mixes.
 | nonlocal_abort                  |          |                                                         |
 |                                 |          | boundary layer is rejected                              |
 +---------------------------------+----------+---------------------------------------------------------+
+| BoundaryLayer_KPP\_             | 39 4 30  | the Shapiro filter requested without either boundary    |
+| shapiro_abort                   |          |                                                         |
+|                                 |          | layer is rejected                                       |
++---------------------------------+----------+---------------------------------------------------------+
+| Channel_Test_KPP_bottom_layer   | 20 60 50 | the bottom boundary layer changes the answer, under an  |
+|                                 |          |                                                         |
+|                                 |          | initial current sheared down to the bottom              |
++---------------------------------+----------+---------------------------------------------------------+
+| Channel_Test_KPP_bottom_shapiro | 20 60 50 | with the surface layer off, the Shapiro filter of the   |
+|                                 |          |                                                         |
+|                                 |          | bottom layer height changes the answer                  |
++---------------------------------+----------+---------------------------------------------------------+
+| Channel_Test_KPP_bottom_tiled   | 20 60 50 | with the bottom layer and its Shapiro filter, small     |
+|                                 |          |                                                         |
+|                                 |          | tiles give the same answer as one tile per box, bitwise |
++---------------------------------+----------+---------------------------------------------------------+
+| DoublyPeriodic_KPP\_            | 8 8 40   | under cooling and evaporation, salinity stays at or     |
+| nonlocal_salt                   |          |                                                         |
+|                                 |          | above its initial 35: the nonlocal transport carries    |
+|                                 |          |                                                         |
+|                                 |          | the added salt down, opposite to ROMS                   |
++---------------------------------+----------+---------------------------------------------------------+
+| DoublyPeriodic_KPP_ML_regrid    | 20 40 40 | with every column the same and at rest under surface    |
+|                                 |          |                                                         |
+|                                 |          | cooling, velocities stay zero when a refined level      |
+|                                 |          |                                                         |
+|                                 |          | appears and then grows during the run                   |
++---------------------------------+----------+---------------------------------------------------------+
 | Upwelling_KPP_ri\_              | 41 80 16 | an average of the Richardson number requested with      |
 | smoothing_abort                 |          |                                                         |
 |                                 |          | the spline shear is rejected                            |
@@ -992,6 +1118,11 @@ cannot show a mix-up of columns in y. Its x edges are walls, so the copy of the 
 outside them is exercised; the periodic y edges are not. No test checks the double-diffusive ratio
 of the nonlinear equation of state: BoundaryLayer's temperature and salinity both stabilize, so
 they are in neither double-diffusive regime.
+
+REMORA's bottom tracer fluxes are zero, so with a positive thermal expansion coefficient the bottom
+buoyancy flux is never destabilizing and the bottom layer height of the previous step never changes
+the answer. The restart test therefore cannot show that the checkpoint carries it, nor can the
+regrid test show that a refined level takes it over.
 
 Grid input tests
 ----------------
@@ -1008,7 +1139,7 @@ domain says.
 |                                 |          |                                                         |
 |                                 |          | ``coriolis_beta`` are both 0 is rejected                |
 +---------------------------------+----------+---------------------------------------------------------+
-| Seamount_prob_hi_z_abort       | 49 48 13 | a ``prob_hi`` z other than 0 is rejected                |
+| Seamount_prob_hi_z_abort        | 49 48 13 | a ``prob_hi`` z other than 0 is rejected                |
 +---------------------------------+----------+---------------------------------------------------------+
 | Seamount_deep_bathymetry        | 49 48 13 | bathymetry deeper than ``prob_lo`` z (5000 m against    |
 |                                 |          |                                                         |

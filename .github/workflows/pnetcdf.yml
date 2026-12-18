@@ -13,7 +13,33 @@ env:
 
 jobs:
 
+  # The build job is a required check, so a paths-ignore filter would leave it
+  # pending on PRs that change only documentation or the generated inputs_generic.
+  # This job decides instead, and a job skipped by its if: condition counts as passed.
+  # The build is skipped only on an explicit "false", so a failed filter still builds.
+  changes:
+    runs-on: ubuntu-latest
+    permissions:
+      pull-requests: read
+    outputs:
+      code: ${{ steps.filter.outputs.code }}
+    steps:
+    - uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d # v4.0.3
+      id: filter
+      with:
+        predicate-quantifier: every
+        filters: |
+          code:
+            - "**"
+            - "!Docs/**"
+            - "!paper/**"
+            - "!**/*.md"
+            - "!README.rst"
+            - "!Exec/Generic/inputs_generic"
+
   Build-And-Test-PnetCDF:
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
 
     runs-on: ubuntu-latest
 
@@ -75,12 +101,12 @@ jobs:
         restore-keys: |
              ccache-${{ github.workflow }}-${{ github.job }}-git-
 
-    # The IdealMiniGrid regression tests read their NetCDF files from REMORA-data
+    # Some regression tests read their NetCDF files from REMORA-data
     - name: Get REMORA-data
       run: |
         git clone --depth 1 --filter=blob:none --sparse \
           https://github.com/remora-ocean/REMORA-data.git ${{runner.workspace}}/REMORA-data
-        git -C ${{runner.workspace}}/REMORA-data sparse-checkout set IdealMiniGrid
+        git -C ${{runner.workspace}}/REMORA-data sparse-checkout set IdealMiniGrid IdealRivGrid BioToy Dogbone
 
     - name: Configure CMake
       run: |
