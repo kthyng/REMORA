@@ -1810,9 +1810,24 @@ predictor is no longer used. Tracer and momentum advection choices are separate.
 With **remora.gls_max_dt**, GLS takes the production, dissipation and vertical diffusion of tke
 and gls, and the mixing coefficients made from them, in equal sub-steps of the model step no
 longer than ``gls_max_dt``, all with the step's shear and stratification. Advection of tke and gls
-stays one step. At long steps, one step of these terms can be much longer than the turbulence
-time scale ``tke/eps`` in thin layers, and GLS then swings between too much mixing and a
-collapse to the background values. This option has no counterpart in ROMS.
+stays one step, including the implicit part of W with **remora.vert_adv_implicit**, which goes in
+the first sub-step for the whole step. At long steps, one step of these terms can be much longer
+than the turbulence time scale ``tke/eps`` in thin layers, and GLS then swings between too much
+mixing and a collapse to the background values. This option has no counterpart in ROMS.
+
+Choose ``gls_max_dt`` against ``tke/eps``, not against the model step. A few sub-steps can be
+worse than none: the shear and stratification stay those of the step while the mixing grows each
+sub-step, so production feeds on itself until the sub-steps are short. In the cases tried, about 8
+or more sub-steps a step were needed:
+
+- ``BoundaryLayer`` at 50 s steps: 5 sub-steps gave 4 times the peak tke of a run at 10 s steps,
+  and 20 sub-steps 1.5 times.
+- A 4 km California Current setup with 100 levels stretched toward the surface and the bottom, at
+  450 s steps: with 2 to 5 sub-steps the peak speed reached 7.6 to 14.7 m/s, not in order of the
+  sub-step count; with 8 (``gls_max_dt = 60``) it stayed at 6.0 m/s, against 6.5 m/s at 150 s steps.
+
+GLS's cost grows with the number of sub-steps. On that setup GLS took 13.7 s over 20 hours at 450 s
+steps with 8 sub-steps, against 8.3 s at 150 s steps with none, about 4.5 times as much a step.
 
 +----------------------------------+--------------------------------------+-------------------+----------------+
 | Parameter                        | Definition                           | Acceptable        | Default        |

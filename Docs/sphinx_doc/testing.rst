@@ -131,12 +131,13 @@ Run ``ctest -R GLS_regrid_ --output-on-failure`` for these channel-based checks:
 
 These tests need no NetCDF files or gold plotfiles and run with invalid-operation traps on.
 
-``BoundaryLayer_gls_max_dt_one_substep``, ``BoundaryLayer_gls_max_dt_engaged`` and
-``Upwelling_GLS_stretched_gls_max_dt`` cover **remora.gls_max_dt** (see
-:ref:`sec:ci-gls-max-dt-tests`): a limit equal to the step must reproduce the default, a limit of a
-fifth of the step must change the answer, and with sub-steps a stretched upwelling case at 600 s
-steps must stay close to the same case at 150 s steps. Run them with
-``ctest -R gls_max_dt --output-on-failure``.
+Six tests cover **remora.gls_max_dt** (see :ref:`sec:ci-gls-max-dt-tests`). On
+``BoundaryLayer``, a limit equal to the step must reproduce the default, and a limit of a fifth of
+the step must change the answer. With sub-steps, a stretched upwelling case at 600 s steps must stay
+close to the same case at 150 s steps (``Upwelling_GLS_stretched_gls_max_dt``), also with
+**remora.vert_adv_implicit** forced on (``Upwelling_GLS_stretched_gls_max_dt_vert_adv_implicit``).
+A negative limit, and one that needs more than 1000 sub-steps a step, must stop the run. Run them
+with ``ctest -R gls_max_dt --output-on-failure``.
 
 Whole-run comparison with ROMS
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~

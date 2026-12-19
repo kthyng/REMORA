@@ -1325,8 +1325,9 @@ GLS sub-step tests
 
 These cover **remora.gls_max_dt**. None needs a reference file. The first two run the
 ``BoundaryLayer`` case, which uses GLS with 50 s steps, for 10 steps twice; ``tke`` and ``gls`` are
-added to the plotfile, so the comparison sees them directly. The third runs ``Upwelling_GLS``
-stretched to 100 levels at 600 s steps for one day.
+added to the plotfile, so the comparison sees them directly. The next two run ``Upwelling_GLS``
+stretched to 100 levels at 600 s steps for one day, the second with **remora.vert_adv_implicit**
+too. The last two check that bad values stop the run.
 
 +---------------------------------+----------+---------------------------------------------------------+
 | Test                            | nx ny nz | What it asserts                                         |
@@ -1341,19 +1342,39 @@ stretched to 100 levels at 600 s steps for one day.
 +---------------------------------+----------+---------------------------------------------------------+
 | Upwelling_GLS_stretched\_       | 8 80 100 | with 60 s sub-steps, the along-channel velocity's       |
 | gls_max_dt                      |          |                                                         |
-|                                 |          | extremes are within 0.05 m/s of a 150 s run's, and tke  |
+|                                 |          | extremes are within 0.012 m/s of a 150 s run's, and tke |
 |                                 |          |                                                         |
-|                                 |          | stays below 0.05 m\ :sup:`2`/s\ :sup:`2`                |
+|                                 |          | stays below 0.012 m\ :sup:`2`/s\ :sup:`2`               |
++---------------------------------+----------+---------------------------------------------------------+
+| Upwelling_GLS_stretched\_       | 8 80 100 | the same with the implicit split forced on (limits of   |
+| gls_max_dt_vert_adv_implicit    |          |                                                         |
+|                                 |          | 0.02): the answer changes, and peak tke stays within    |
+|                                 |          |                                                         |
+|                                 |          | 7e-4 of the run without the split (2.1e-3)              |
++---------------------------------+----------+---------------------------------------------------------+
+| BoundaryLayer_gls_max_dt\_      | 39 4 30  | a negative ``gls_max_dt`` stops the run                 |
+| negative_abort                  |          |                                                         |
++---------------------------------+----------+---------------------------------------------------------+
+| BoundaryLayer_gls_max_dt\_      | 39 4 30  | a ``gls_max_dt`` of 0.01 s, 5000 sub-steps a step,      |
+| too_many_abort                  |          |                                                         |
+|                                 |          | stops the run (the limit is 1000)                       |
 +---------------------------------+----------+---------------------------------------------------------+
 
-The third test is the stretched case (``theta_s = theta_b = 6``, ``tcline`` 25 m) where GLS
-misbehaves at long steps. The channel is uniform along x, so 8 cells in x give the same answer as
-the base case's 41. After one day at 600 s steps without sub-steps, tke peaks at 0.017
-m\ :sup:`2`/s\ :sup:`2` and the strongest along-channel flow is -0.445 m/s. A run at 150 s steps
-gives 6.1e-4 m\ :sup:`2`/s\ :sup:`2` and -0.293 m/s, and the test's run, with 60 s sub-steps,
-2.1e-3 m\ :sup:`2`/s\ :sup:`2` and -0.287 m/s. The test fails without sub-steps, and also when the
-sub-steps after the first skip weighting tke and gls by the layer thickness: tke then reaches
-0.87 m\ :sup:`2`/s\ :sup:`2` and the flow only -0.088 m/s.
+The stretched case (``theta_s = theta_b = 6``, ``tcline`` 25 m) is where GLS misbehaves at long
+steps. The channel is uniform along x, so 8 cells in x give the same answer as the base case's 41.
+After one day at 600 s steps without sub-steps, tke peaks at 0.017 m\ :sup:`2`/s\ :sup:`2` and the
+along-channel flow ranges over -0.445 to 0.037 m/s. A run at 150 s steps gives 6.1e-4
+m\ :sup:`2`/s\ :sup:`2` and -0.293 to 0.015 m/s, and the test's run, with 60 s sub-steps, 2.1e-3
+m\ :sup:`2`/s\ :sup:`2` and -0.287 to 0.005 m/s. The test fails without sub-steps, on both
+variables, and also when the sub-steps after the first skip weighting tke and gls by the layer
+thickness: tke then reaches 0.87 m\ :sup:`2`/s\ :sup:`2` and the flow only -0.088 m/s.
+
+With **remora.vert_adv_implicit**, the implicit part of W enters the tke and gls solves of the
+first sub-step only, with the whole step, so advection of tke and gls stays one step and a uniform
+tke or gls stays uniform. The combined test fails if those terms are taken with the whole step in
+every sub-step: W then advects tke and gls ten times a step, and peak tke falls to 8.1e-4
+m\ :sup:`2`/s\ :sup:`2`. Taking them with the sub-step in every sub-step would give 2.4e-3, close
+to the chosen form's 2.2e-3, which the test does not separate.
 
 Nightly Regression Tests on CPU
 -------------------------------

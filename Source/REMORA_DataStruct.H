@@ -832,6 +832,9 @@ struct SolverChoice {
             pp.queryAdd("gls_Pmin", gls_Pmin);
             pp.queryAdd("gls_length_cap", gls_length_cap);
             pp.queryAdd("gls_max_dt", gls_max_dt);
+            if (!(gls_max_dt >= amrex::Real(0.0))) {
+                amrex::Abort("remora.gls_max_dt must be non-negative (0: no GLS sub-steps)");
+            }
 
             pp.queryAdd("gls_cmu0", gls_cmu0);
             pp.queryAdd("gls_c1", gls_c1);
@@ -1230,8 +1233,8 @@ struct SolverChoice {
     bool gls_length_cap = true;
 
     // Longest step for GLS's production, dissipation and vertical diffusion of tke and gls:
-    // a longer model step does these in equal sub-steps no longer than this (advection
-    // stays one step). 0 (default): one step.
+    // a longer model step does these in equal sub-steps no longer than this (advection, with
+    // the implicit part of W, stays one step). 0 (default): one step.
     amrex::Real gls_max_dt = amrex::Real(0.0);
 
     amrex::Real gls_cmu0 = amrex::Real(0.5477);
