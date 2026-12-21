@@ -531,6 +531,12 @@ Unless noted otherwise, level 1 runs at half the level-0 step (``fixed_dt = 100`
 |                                 |          |                                                         |
 |                                 |          | leaves the vertical velocity zero, in lockstep          |
 +---------------------------------+----------+---------------------------------------------------------+
+| DoublyPeriodic_ML_regrid\_      | 20 40 16 | in a uniform current, a lockstep level made at a        |
+| parity                          |          |                                                         |
+|                                 |          | level-0 step of the other parity keeps the vertical     |
+|                                 |          |                                                         |
+|                                 |          | velocity below 3e-6                                     |
++---------------------------------+----------+---------------------------------------------------------+
 | Channel_Test_ML_regrid\_        | 20 60 10 | a restart whose first regrid enlarges a subcycled level |
 | grow_restart                    |          |                                                         |
 |                                 |          | continues the run bitwise                               |
@@ -614,8 +620,6 @@ control, above it. The bounds come from measurement.
 |                                       |            | 1e-6                                           |
 +---------------------------------------+------------+------------------------------------------------+
 | Advection_3L_conservation             | tracer     | the same as the first, with three levels       |
-+---------------------------------------+------------+------------------------------------------------+
-| Advection_3L_conservation_control     | tracer     | the same as the second, with three levels      |
 +---------------------------------------+------------+------------------------------------------------+
 | Advection_conservation_baseline       | tracer,    | on one level, both drift below 1e-12           |
 |                                       |            |                                                |
@@ -911,8 +915,8 @@ NetCDF data tests
 
 These tests read the grid, initial state, boundary data, wind forcing and climatology from the
 NetCDF files in REMORA-data's ``IdealMiniGrid`` directory. They are registered only in PnetCDF
-builds whose ``REMORA_DATA_DIR`` holds that directory; the PnetCDF PR workflow makes a sparse
-clone of it. Each test is an input from ``Exec/IdealMiniGrid`` with the additions in its test
+builds whose ``REMORA_DATA_DIR`` holds that directory; the PnetCDF PR workflow checks out the
+files listed in ``Tests/REMORA_data_files.txt``, at the commit it names. Each test is an input from ``Exec/IdealMiniGrid`` with the additions in its test
 directory, and runs 100 steps, as in the nightly suite, unless the table says otherwise. All but
 ``IdealMiniGrid_restart``, ``IdealMiniGrid_frc_latlon``, ``IdealMiniGridClim_ML`` and
 ``IdealMiniGrid_ML_restart_layout`` compare the final plotfile against a stored reference.
