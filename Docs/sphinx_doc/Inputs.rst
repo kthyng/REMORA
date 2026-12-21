@@ -1824,10 +1824,11 @@ or more sub-steps a step were needed:
   and 20 sub-steps 1.5 times.
 - A 4 km California Current setup with 100 levels stretched toward the surface and the bottom, at
   450 s steps: with 2 to 5 sub-steps the peak speed reached 7.6 to 14.7 m/s, not in order of the
-  sub-step count; with 8 (``gls_max_dt = 60``) it stayed at 6.0 m/s, against 6.5 m/s at 150 s steps.
+  sub-step count; with 8 (``gls_max_dt = 60``) it was 7.3 m/s, in a single step, against 6.5 m/s
+  at 150 s steps, and after a day the top-layer speed correlated at 0.998 with the 150 s run's.
 
-GLS's cost grows with the number of sub-steps. On that setup GLS took 13.7 s over 20 hours at 450 s
-steps with 8 sub-steps, against 8.3 s at 150 s steps with none, about 4.5 times as much a step.
+GLS's cost grows with the number of sub-steps. On that setup GLS took 13.4 s over 20 hours at 450 s
+steps with 8 sub-steps, against 8.3 s at 150 s steps with none, about 4.4 times as much a step.
 
 +----------------------------------+--------------------------------------+-------------------+----------------+
 | Parameter                        | Definition                           | Acceptable        | Default        |
