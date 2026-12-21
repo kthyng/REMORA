@@ -52,39 +52,6 @@ Results from the nightly GPU tests can be found here: `GPU tests`_
 
 .. _`GPU tests`: https://ccse.lbl.gov/pub/GpuRegressionTesting/REMORA
 
-GLS benchmark updates
-~~~~~~~~~~~~~~~~~~~~~
-
-The corrected GLS equations change the answers for cases that use GLS vertical
-mixing. The CI references are ``BoundaryLayer``, ``Channel_Test``,
-``Channel_Test_ML_seam`` and ``Upwelling_GLS``. Regenerate them with the same input
-decks and output step; compare runs with different MPI layouts before replacing
-references. The independent closure checks in :ref:`gls-closure-tests` establish
-the equations separately from these snapshots.
-
-Each dated nightly results directory publishes ``REMORA-tests.ini``. Test detail
-pages publish the actual input, auxiliary NetCDF files, command, source hashes and
-comparison command. For example, the `CPU configuration from 2026-11-19
-<https://ccse.lbl.gov/pub/RegressionTesting1/REMORA/2026-11-19/REMORA-tests.ini>`_
-and `GPU configuration from 2026-11-19
-<https://ccse.lbl.gov/pub/GpuRegressionTesting/REMORA/2026-11-19/REMORA-tests.ini>`_
-identify these benchmark roots on the test machines:
-
-- CPU: ``/scratch/AMReX_RegTesting/rt-REMORA/REMORA-benchmarks``.
-- GPU: ``/home/regtester/RegTesting/rt-REMORA/REMORA-GPU-benchmarks``.
-
-Refresh the BoundaryLayer, ChannelTest, Upwelling_GLS (including Canuto A/B), and
-BioToy families, including their restart and layout variants. BioToy explicitly
-disables the cap in its base input; its ``GLSLengthCap`` variant enables it.
-IdealRivGrid's published input uses analytic mixing, so it only needs a GLS
-benchmark update if GLS is enabled. CoupleToERF enables GLS in its ocean input but
-is absent from these nightly configurations; its coupled benchmarks are separate.
-
-Benchmark replacement runs on each test machine with its compiler, AMReX revision
-and CPU/GPU configuration. Locally generated outputs are candidates for review,
-not replacements for the other architecture's benchmarks. When copying a nightly
-configuration for local validation, change its paths and disable email delivery.
-
 Continuous Integration (CI) Tests
 ---------------------------------
 
@@ -193,6 +160,13 @@ The following problems are currently tested in the CI. More details about the pr
 |                         |          |           |          |                                 |
 |                         |          |           |          | quadratic bottom stress         |
 +-------------------------+----------+-----------+----------+---------------------------------+
+
+``DoubleGyre_layout``, ``DoubleGyre_layout_bcs_unexchanged`` and
+``DoubleGyre_layout_bcs_first_exchanged`` run DoubleGyre, with walls on all sides, on one box and
+on six, and require the same answer in every cell. The first uses the default
+``remora.cf_set_2d_bcs``; the others set it to 0 and 2. With walls the boundary conditions of the
+2D velocities fill every ghost face inside the domain, so no exchange follows them, and the
+barotropic fluxes on box edges along a wall must still agree between layouts.
 
 ``Channel_Test_ML_seam`` places a refined patch whose low x edge lies on the periodic seam. It is the only
 lane whose fine level touches a periodic boundary, and so the only one covering the periodic handling in
@@ -497,6 +471,10 @@ Unless noted otherwise, level 1 runs at half the level-0 step (``fixed_dt = 100`
 | grow                            |          |                                                         |
 |                                 |          | regrid that remakes level 1                             |
 +---------------------------------+----------+---------------------------------------------------------+
+| Channel_Test_3L_remake\_        | 20 60 10 | the subcycled one with ``remora.cf_flux_trend``, whose  |
+| trend                           |          |                                                         |
+|                                 |          | trend needs the flux level 1 stored before the regrid   |
++---------------------------------+----------+---------------------------------------------------------+
 | Channel_Test_3L_regrid\_        | 20 60 10 | a level-2 patch that grows partway through stays close  |
 | grow                            |          |                                                         |
 |                                 |          | to a run with the larger patch from the start           |
@@ -512,6 +490,19 @@ Unless noted otherwise, level 1 runs at half the level-0 step (``fixed_dt = 100`
 | Channel_Test_3L_regrid\_        | 20 60 10 | levels made again stay close to levels made there for   |
 | return_new                      |          |                                                         |
 |                                 |          | the first time, to 2e-3                                 |
++---------------------------------+----------+---------------------------------------------------------+
+| DoublyPeriodic_ML_regrid\_      | 20 40 16 | in a uniform current, a level removed and made again    |
+| return                          |          |                                                         |
+|                                 |          |                                                         |
+|                                 |          | when its step count and its parent's are both even      |
+|                                 |          |                                                         |
+|                                 |          | leaves the vertical velocity zero, in lockstep          |
++---------------------------------+----------+---------------------------------------------------------+
+| DoublyPeriodic_ML_regrid\_      | 20 40 16 | in a uniform current, a lockstep level made at a        |
+| parity                          |          |                                                         |
+|                                 |          | level-0 step of the other parity keeps the vertical     |
+|                                 |          |                                                         |
+|                                 |          | velocity below 3e-6                                     |
 +---------------------------------+----------+---------------------------------------------------------+
 | Channel_Test_ML_regrid\_        | 20 60 10 | a restart whose first regrid enlarges a subcycled level |
 | grow_restart                    |          |                                                         |
@@ -597,8 +588,6 @@ control, above it. The bounds come from measurement.
 +---------------------------------------+------------+------------------------------------------------+
 | Advection_3L_conservation             | tracer     | the same as the first, with three levels       |
 +---------------------------------------+------------+------------------------------------------------+
-| Advection_3L_conservation_control     | tracer     | the same as the second, with three levels      |
-+---------------------------------------+------------+------------------------------------------------+
 | Advection_conservation_baseline       | tracer,    | on one level, both drift below 1e-12           |
 |                                       |            |                                                |
 |                                       | volume     |                                                |
@@ -614,6 +603,12 @@ control, above it. The bounds come from measurement.
 | DogboneAnalytic_ML_conservation_cons  | volume     | with the two ghost-band free-surface options   |
 |                                       |            |                                                |
 |                                       |            | off, the drift is below 1e-8                   |
++---------------------------------------+------------+------------------------------------------------+
+| DogboneAnalytic_ML_conservation_trend | volume     | with ``remora.cf_flux_trend`` and              |
+|                                       |            |                                                |
+|                                       |            | ``remora.cf_impose_flux``, the drift is below  |
+|                                       |            |                                                |
+|                                       |            | 1e-11                                          |
 +---------------------------------------+------------+------------------------------------------------+
 | DogboneAnalytic_ML_conservation\_     | volume     | the lockstep driver drifts above 1e-7          |
 | lockstep                              |            |                                                |
@@ -649,6 +644,35 @@ ghost band. By default REMORA writes it as ROMS's ``put_refine2d`` does -- every
 with both off the drift falls to 2.0e-9. The lockstep driver interpolates the parent's ubar at the
 interface instead of imposing its time-averaged flux and drifts 2.0e-6, which is what separates the two
 drivers in this case.
+
+.. _sec:ci-flux-trend-tests:
+
+A turning current through a refined patch
+-----------------------------------------
+
+A uniform current over a flat bottom, turned by the Coriolis force and the wind, has no vertical
+velocity. A subcycled patch creates one at its edges when the parent's barotropic flux is held over
+the parent's step, 7e-4 m/s in this case. These tests run it with ``remora.cf_flux_trend``.
+
++---------------------------------+----------+---------------------------------------------------------+
+| Test                            | nx ny nz | What it asserts                                         |
++=================================+==========+=========================================================+
+| DoublyPeriodic_ML_flux_trend    | 20 40 16 | the vertical velocity stays below 1.5e-4 m/s on both    |
+|                                 |          |                                                         |
+|                                 |          | levels, with a shorter last step                        |
++---------------------------------+----------+---------------------------------------------------------+
+| DoublyPeriodic_ML_flux_trend\_  | 20 40 16 | a run restarted from a checkpoint matches the           |
+| restart                         |          |                                                         |
+|                                 |          | continuous run bitwise                                  |
++---------------------------------+----------+---------------------------------------------------------+
+| DoublyPeriodic_ML_flux_trend\_  | 20 40 16 | the first step after a refined level comes back is the  |
+| return                          |          |                                                         |
+|                                 |          | same as without the option                              |
++---------------------------------+----------+---------------------------------------------------------+
+| DoublyPeriodic_ML_flux_trend\_  | 20 40 16 | the option is rejected when the interface condition is  |
+| schedule_abort                  |          |                                                         |
+|                                 |          | imposed on the first fast step only                     |
++---------------------------------+----------+---------------------------------------------------------+
 
 .. _sec:ci-reflux-slope-tests:
 
@@ -873,8 +897,8 @@ NetCDF data tests
 
 These tests read the grid, initial state, boundary data, wind forcing and climatology from the
 NetCDF files in REMORA-data's ``IdealMiniGrid`` directory. They are registered only in PnetCDF
-builds whose ``REMORA_DATA_DIR`` holds that directory; the PnetCDF PR workflow makes a sparse
-clone of it. Each test is an input from ``Exec/IdealMiniGrid`` with the additions in its test
+builds whose ``REMORA_DATA_DIR`` holds that directory; the PnetCDF PR workflow checks out the
+files listed in ``Tests/REMORA_data_files.txt``, at the commit it names. Each test is an input from ``Exec/IdealMiniGrid`` with the additions in its test
 directory, and runs 100 steps, as in the nightly suite, unless the table says otherwise. All but
 ``IdealMiniGrid_restart``, ``IdealMiniGrid_frc_latlon``, ``IdealMiniGridClim_ML`` and
 ``IdealMiniGrid_ML_restart_layout`` compare the final plotfile against a stored reference.
@@ -1249,6 +1273,133 @@ Plotfile variable tests
 +---------------------------------+----------+---------------------------------------------------------+
 
 The half values are in the top and bottom cells, whose surface and bottom w-levels start at zero.
+
+.. _sec:ci-vert-adv-implicit-tests:
+
+Implicit vertical advection tests
+---------------------------------
+
+These cover **remora.vert_adv_implicit**. Low Courant limits (**remora.vert_adv_cu_max** and
+**remora.vert_adv_cu_max_uv**) force the split on: its implicit part takes most of W wherever W is not
+zero. Uniform salinity and a conserved tracer total also hold when the split never engages, so each
+test also runs its case with the option off and fails if the answer is unchanged
+(``add_test_r_selfdiffer`` with a check on the run with the option on).
+
++---------------------------------+----------+---------------------------------------------------------+
+| Test                            | nx ny nz | What it asserts                                         |
++=================================+==========+=========================================================+
+| Upwelling_GLS_vert_adv\_        | 41 80 16 | with limits of 1e-3, the option changes the answer      |
+| implicit                        |          |                                                         |
+|                                 |          | after 10 steps, and the salinity, uniform at 35 with no |
+|                                 |          |                                                         |
+|                                 |          | source, stays 35 to 1e-9                                |
++---------------------------------+----------+---------------------------------------------------------+
+| Advection_ML_conservation\_     | 80 80 16 | with two subcycled levels, refluxing and limits of      |
+| vert_adv_implicit               |          |                                                         |
+|                                 |          | 0.02, the option changes the answer after 20 steps,     |
+|                                 |          |                                                         |
+|                                 |          | and the drift of the tracer total stays below 1e-10     |
++---------------------------------+----------+---------------------------------------------------------+
+
+The Upwelling case uses GLS, but nothing here checks the implicit terms in the tke and gls solves: the
+salinity does not depend on them, and the comparison with the option off only needs the answer to change.
+
+.. _sec:ci-gls-max-dt-tests:
+
+GLS sub-step tests
+------------------
+
+These cover **remora.gls_max_dt**. None needs a reference file. The first two run the
+``BoundaryLayer`` case, which uses GLS with 50 s steps, for 10 steps twice; ``tke`` and ``gls`` are
+added to the plotfile, so the comparison sees them directly. The next two run ``Upwelling_GLS``
+stretched to 100 levels at 600 s steps for one day, the second with **remora.vert_adv_implicit**
+too. The last two check that bad values stop the run.
+
++---------------------------------+----------+---------------------------------------------------------+
+| Test                            | nx ny nz | What it asserts                                         |
++=================================+==========+=========================================================+
+| BoundaryLayer_gls_max_dt\_      | 39 4 30  | a limit equal to the step (50 s) gives one sub-step and |
+| one_substep                     |          |                                                         |
+|                                 |          | the same answer as the default                          |
++---------------------------------+----------+---------------------------------------------------------+
+| BoundaryLayer_gls_max_dt\_      | 39 4 30  | a limit of 10 s gives five sub-steps and changes the    |
+| engaged                         |          |                                                         |
+|                                 |          | answer                                                  |
++---------------------------------+----------+---------------------------------------------------------+
+| Upwelling_GLS_stretched\_       | 8 80 100 | with 60 s sub-steps, the along-channel velocity's       |
+| gls_max_dt                      |          |                                                         |
+|                                 |          | extremes are within 0.012 m/s of a 150 s run's, and tke |
+|                                 |          |                                                         |
+|                                 |          | stays below 0.012 m\ :sup:`2`/s\ :sup:`2`               |
++---------------------------------+----------+---------------------------------------------------------+
+| Upwelling_GLS_stretched\_       | 8 80 100 | the same with the implicit split forced on (limits of   |
+| gls_max_dt_vert_adv_implicit    |          |                                                         |
+|                                 |          | 0.02): the answer changes, and peak tke stays within    |
+|                                 |          |                                                         |
+|                                 |          | 7e-4 of the run without the split (2.1e-3)              |
++---------------------------------+----------+---------------------------------------------------------+
+| BoundaryLayer_gls_max_dt\_      | 39 4 30  | a negative ``gls_max_dt`` stops the run                 |
+| negative_abort                  |          |                                                         |
++---------------------------------+----------+---------------------------------------------------------+
+| BoundaryLayer_gls_max_dt\_      | 39 4 30  | a ``gls_max_dt`` of 0.01 s, 5000 sub-steps a step,      |
+| too_many_abort                  |          |                                                         |
+|                                 |          | stops the run (the limit is 1000)                       |
++---------------------------------+----------+---------------------------------------------------------+
+
+The stretched case (``theta_s = theta_b = 6``, ``tcline`` 25 m) is where GLS misbehaves at long
+steps. The channel is uniform along x, so 8 cells in x give the same answer as the base case's 41.
+After one day at 600 s steps without sub-steps, tke peaks at 0.017 m\ :sup:`2`/s\ :sup:`2` and the
+along-channel flow ranges over -0.445 to 0.037 m/s. A run at 150 s steps gives 6.1e-4
+m\ :sup:`2`/s\ :sup:`2` and -0.293 to 0.015 m/s, and the test's run, with 60 s sub-steps, 2.1e-3
+m\ :sup:`2`/s\ :sup:`2` and -0.287 to 0.005 m/s. The test fails without sub-steps, on both
+variables, and also when the sub-steps after the first skip weighting tke and gls by the layer
+thickness: tke then reaches 0.87 m\ :sup:`2`/s\ :sup:`2` and the flow only -0.088 m/s.
+
+With **remora.vert_adv_implicit**, the implicit part of W enters the tke and gls solves of the
+first sub-step only, with the whole step, so advection of tke and gls stays one step and a uniform
+tke or gls stays uniform. The combined test fails if those terms are taken with the whole step in
+every sub-step: W then advects tke and gls ten times a step, and peak tke falls to 8.1e-4
+m\ :sup:`2`/s\ :sup:`2`. Taking them with the sub-step in every sub-step would give 2.4e-3, close
+to the chosen form's 2.2e-3, which the test does not separate.
+
+.. _sec:ci-implicit-bdrag-tests:
+
+Implicit bottom drag tests
+--------------------------
+
+These cover **remora.implicit_bdrag**. None needs a reference file. The first two run the
+``DogboneAnalytic`` case, which has quadratic bottom drag, for 10 steps twice, with and without
+the option. The third runs a column of ``DoublyPeriodic`` to a steady state.
+
++---------------------------------+----------+---------------------------------------------------------+
+| Test                            | nx ny nz | What it asserts                                         |
++=================================+==========+=========================================================+
+| DogboneAnalytic_implicit\_      | 42 15 16 | with no drag (``remora.rdrag2 = 0``), the option gives  |
+| bdrag_no_drag                   |          |                                                         |
+|                                 |          | the same answer as the explicit route                   |
++---------------------------------+----------+---------------------------------------------------------+
+| DogboneAnalytic_implicit\_      | 42 15 16 | with drag, the option changes the answer                |
+| bdrag_engaged                   |          |                                                         |
++---------------------------------+----------+---------------------------------------------------------+
+| DoublyPeriodic_implicit\_       | 8 8 16   | a wind-driven column at 1200 s steps reaches the steady |
+| bdrag_long_step                 |          |                                                         |
+|                                 |          | state of explicit drag at 300 s steps, to 1e-9 m/s      |
++---------------------------------+----------+---------------------------------------------------------+
+
+With no drag the implicit bottom row of the solve reduces to the zero-flux row it replaces, and the
+stress the option leaves out of the predictor is zero, so the first test checks that the option
+changes nothing else.
+
+The column in the third test is 10 m deep, with 16 levels, the analytic Akv of about
+1e-2 m\ :sup:`2`/s, no Coriolis, linear drag ``remora.rdrag = 1e-2`` and a wind stress of
+0.1 N/m\ :sup:`2` in y. Every column is the same. At steady state the bottom stress balances the
+wind, so the bottom layer moves at ``-tau/r`` (-0.009756097561 m/s) whichever way the drag is taken,
+and the explicit and implicit routes reach the same profile, since ``r v_old = r v_new`` there. The
+test asserts that bottom value and the top layer's -0.10130859096 m/s, which explicit drag reaches
+at 300 s steps. At 1200 s, ``dt r / Hz`` is 19 in the bottom layer, and explicit drag grows without
+bound. The test fails if the drag is left out of the 3D solve (the top layer then moves at
+-0.0556 m/s), if the drag rate is doubled (-0.1148 m/s), or if the predictor keeps the explicit
+stress as well (the run grows without bound).
 
 Nightly Regression Tests on CPU
 -------------------------------

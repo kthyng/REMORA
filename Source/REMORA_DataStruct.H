@@ -266,6 +266,17 @@ struct SolverChoice {
 
         pp.queryAdd("bulk_fluxes",bulk_fluxes);
         pp.queryAdd("shortwave_penetration", shortwave_penetration);
+
+        // Adaptive implicit vertical advection, as ucla-roms (omega.F): the part of W that
+        // would push the Courant number past cu_max is advected implicitly. Tracers take
+        // cu_max = 1 by default. Momentum is stepped with AB3, whose explicit limit is
+        // tighter, so it takes half that.
+        pp.queryAdd("vert_adv_implicit", vert_adv_implicit);
+        pp.queryAdd("vert_adv_cu_max", vert_adv_cu_max);
+        pp.queryAdd("vert_adv_cu_max_uv", vert_adv_cu_max_uv);
+        if (vert_adv_implicit && (vert_adv_cu_max <= 0 || vert_adv_cu_max_uv <= 0)) {
+            amrex::Abort("remora.vert_adv_cu_max and remora.vert_adv_cu_max_uv must be positive");
+        }
         {
             std::string jerlov_string = "I";
             pp.queryAdd("jerlov_type", jerlov_string);
@@ -700,6 +711,12 @@ struct SolverChoice {
         } else {
             amrex::Abort("Don't know this bottom_stress_type");
         }
+        // Take the bottom drag implicitly in the corrector's vertical viscosity solve, as the
+        // 3D part of ucla-roms's IMPLICIT_BOTTOM_DRAG does: the drag rate bstr/u from the old
+        // bottom velocity acts on the new one, so one step of drag can slow the bottom layer
+        // to rest but never reverse it. Unlike ucla-roms, the 2D step still uses the explicit
+        // stress r*u_old, so the depth mean still needs dt*r/H < 2. GLS uses it too.
+        pp.queryAdd("implicit_bdrag", implicit_bdrag);
 
         amrex::Real tnu2_salt = zero;
         amrex::Real tnu2_temp = zero;
@@ -820,6 +837,10 @@ struct SolverChoice {
             pp.queryAdd("gls_Kmin", gls_Kmin);
             pp.queryAdd("gls_Pmin", gls_Pmin);
             pp.queryAdd("gls_length_cap", gls_length_cap);
+            pp.queryAdd("gls_max_dt", gls_max_dt);
+            if (!(gls_max_dt >= amrex::Real(0.0))) {
+                amrex::Abort("remora.gls_max_dt must be non-negative (0: no GLS sub-steps)");
+            }
 
             pp.queryAdd("gls_cmu0", gls_cmu0);
             pp.queryAdd("gls_c1", gls_c1);
@@ -1017,6 +1038,11 @@ struct SolverChoice {
     // Absorb the shortwave part of the surface heat flux over depth with a Jerlov
     // double-exponential profile (ROMS SOLAR_SOURCE), instead of all in the top cell
     bool        shortwave_penetration = false;
+    // Adaptive implicit vertical advection (ucla-roms omega.F) and its Courant limits for
+    // the explicit part of W: tracers, and u and v
+    bool        vert_adv_implicit     = false;
+    amrex::Real vert_adv_cu_max       = amrex::Real(1.0);
+    amrex::Real vert_adv_cu_max_uv    = amrex::Real(0.5);
     // Jerlov water type, whose coefficients jerlov_coefficients gives
     JerlovType  jerlov_type           = JerlovType::I;
     // The COARE version of the bulk flux's Charnock parameter and scalar roughness
@@ -1093,6 +1119,10 @@ struct SolverChoice {
 
     // Bottom stress type
     BottomStressType bottom_stress_type;
+    // Take the bottom drag implicitly in the corrector's vertical viscosity solve. This
+    // matches the 3D part of ucla-roms's IMPLICIT_BOTTOM_DRAG. Unlike ucla-roms, the 2D step
+    // still uses the explicit stress r*u_old, so the depth mean still needs dt*r/H < 2.
+    bool implicit_bdrag = false;
 
     // Land/sea mask type
     MaskType mask_type;
@@ -1211,6 +1241,11 @@ struct SolverChoice {
     // Cap the turbulent length scale at 0.4*Depth (ROMS gls_corstep.F).
     // false reproduces the behaviour before this limit was added.
     bool gls_length_cap = true;
+
+    // Longest step for GLS's production, dissipation and vertical diffusion of tke and gls:
+    // a longer model step does these in equal sub-steps no longer than this (advection, with
+    // the implicit part of W, stays one step). 0 (default): one step.
+    amrex::Real gls_max_dt = amrex::Real(0.0);
 
     amrex::Real gls_cmu0 = amrex::Real(0.5477);
     amrex::Real gls_c1 = amrex::Real(1.44);

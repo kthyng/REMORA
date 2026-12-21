@@ -630,6 +630,19 @@ Notes
       depth from another time index. It closes the remaining 1% above, and conserves far better
       while the flow is linear, but is 10-20% worse once it is not, so it is off.
 
+   -  **remora.cf_flux_trend** (default 0) lets the parent's barotropic flux at the interface
+      follow its trend in time. ROMS holds the parent's step average over all of the child's
+      steps, which is 0. Where the current turns or changes during a parent step, the held flux
+      disagrees with the flow inside the fine level and drives spurious vertical velocity at the
+      patch edges: up to 9e-4 m/s for a uniform 1 m/s current under Coriolis at a 300 s step.
+      With 1 every fast step takes the step average plus a linear trend, the change from the
+      previous parent step, whose mean over the step is zero, so the transport is unchanged.
+      In that case it reduces the vertical velocity to 1.1e-4 m/s. The first parent step, and
+      the first after the parent level is made or regridded or after a time without a child, has
+      no trend yet and holds the average. It needs **remora.cf_set_2d_bcs** = 1 or
+      **remora.cf_impose_flux** = 1.
+      Subcycled driver only; it cannot be combined with **remora.time_interp_flux**.
+
    The conservative alternative to the defaults is **remora.cf_fill_all_kcomp** = 0 with
    **remora.cf_time_interp_zeta** = 0, which keeps the ROMS restriction and flux distribution
    and brings the volume drift back to 2.0e-09.
@@ -1767,6 +1780,23 @@ List of drag-related parameters
 |                                   |                                          |                   |                |
 |                                   | coefficient of momentum                  | number            |                |
 +-----------------------------------+------------------------------------------+-------------------+----------------+
+| **remora.implicit_bdrag**         | Take the bottom drag implicitly in the   | true / false      | false          |
+|                                   |                                          |                   |                |
+|                                   | 3D velocity's vertical viscosity solve   |                   |                |
+|                                   |                                          |                   |                |
+|                                   | (the 2D step stays explicit)             |                   |                |
++-----------------------------------+------------------------------------------+-------------------+----------------+
+
+With **remora.implicit_bdrag**, the bottom drag acts on the new bottom velocity in the 3D
+velocity's vertical viscosity solve, instead of as an explicit stress. This matches the 3D part of
+ucla-roms's ``IMPLICIT_BOTTOM_DRAG``. The drag rate ``r = bstr/u`` (``Cd |u|`` for quadratic drag,
+``rdrag`` for linear) comes from the old step. So one step of drag can slow the bottom layer to rest
+but never reverse it, which explicit drag does when ``dt r / Hz`` exceeds 2 in a thin bottom layer.
+
+Unlike ucla-roms, the depth-averaged (2D) step still uses the explicit stress ``r u_old``, held for
+the whole 3D step, so the depth mean still needs ``dt r / H`` below 2, with ``H`` the water depth.
+ucla-roms avoids that limit by building the 2D step's forcing from the new, already damped bottom
+velocity, which needs the 3D solve to run before the 2D step. GLS also uses the explicit stress.
 
 
 .. _list-of-parameters-gls:
@@ -1795,6 +1825,29 @@ ROMS, which always applies this cap. MY25 (p=0, m=n=1) uses the same predictor.
 These corrections change GLS solutions, including restarts from older checkpoints;
 old GLS plotfile benchmarks must be regenerated. The centered fourth-order GLS
 predictor is no longer used. Tracer and momentum advection choices are separate.
+
+With **remora.gls_max_dt**, GLS takes the production, dissipation and vertical diffusion of tke
+and gls, and the mixing coefficients made from them, in equal sub-steps of the model step no
+longer than ``gls_max_dt``, all with the step's shear and stratification. Advection of tke and gls
+stays one step, including the implicit part of W with **remora.vert_adv_implicit**, which goes in
+the first sub-step for the whole step. At long steps, one step of these terms can be much longer
+than the turbulence time scale ``tke/eps`` in thin layers, and GLS then swings between too much
+mixing and a collapse to the background values. This option has no counterpart in ROMS.
+
+Choose ``gls_max_dt`` against ``tke/eps``, not against the model step. A few sub-steps can be
+worse than none: the shear and stratification stay those of the step while the mixing grows each
+sub-step, so production feeds on itself until the sub-steps are short. In the cases tried, about 8
+or more sub-steps a step were needed:
+
+- ``BoundaryLayer`` at 50 s steps: 5 sub-steps gave 4 times the peak tke of a run at 10 s steps,
+  and 20 sub-steps 1.5 times.
+- A 4 km California Current setup with 100 levels stretched toward the surface and the bottom, at
+  450 s steps: with 2 to 5 sub-steps the peak speed reached 7.6 to 14.7 m/s, not in order of the
+  sub-step count; with 8 (``gls_max_dt = 60``) it was 7.3 m/s, in a single step, against 6.5 m/s
+  at 150 s steps, and after a day the top-layer speed correlated at 0.998 with the 150 s run's.
+
+GLS's cost grows with the number of sub-steps. On that setup GLS took 13.4 s over 20 hours at 450 s
+steps with 8 sub-steps, against 8.3 s at 150 s steps with none, about 4.4 times as much a step.
 
 +----------------------------------+--------------------------------------+-------------------+----------------+
 | Parameter                        | Definition                           | Acceptable        | Default        |
@@ -1847,6 +1900,16 @@ predictor is no longer used. Tracer and momentum advection choices are separate.
 |                                  | stable stratification. Set to 0 to   |                   |                |
 |                                  |                                      |                   |                |
 |                                  | leave the length scale uncapped.     |                   |                |
++----------------------------------+--------------------------------------+-------------------+----------------+
+| **remora.gls_max_dt**            | Longest sub-step [s] for GLS's       | Non-negative real | 0              |
+|                                  |                                      |                   |                |
+|                                  | production, dissipation and vertical | number            |                |
+|                                  |                                      |                   |                |
+|                                  | diffusion of tke and gls. A longer   |                   |                |
+|                                  |                                      |                   |                |
+|                                  | step takes equal sub-steps no longer |                   |                |
+|                                  |                                      |                   |                |
+|                                  | than this. 0: one step.              |                   |                |
 +----------------------------------+--------------------------------------+-------------------+----------------+
 | **remora.Akk_bak**               | Initial/minimum value of Akk         | Real number       | 5.0e-6         |
 |                                  |                                      |                   |                |
@@ -1959,6 +2022,10 @@ selectors accept ``constant``, ``analytic``, or ``netcdf``. ``lwrad_type`` and
 ``eminusp_type`` also accept ``computed``, which uses REMORA's internal longwave
 or evaporation-minus-rain diagnostic path.
 
+When the driver supplies the air humidity, it sends a negative value for a cell the
+atmosphere has no value for, such as a cell outside the atmosphere's grid or a land
+cell. That cell takes **remora.air_humidity** instead.
+
 The source selector parameters are:
 
 +---------------------------+-----------------------------------------------+-----------------------------+-------------+
@@ -2003,7 +2070,7 @@ Constant-valued bulk inputs are set with:
 +--------------------------------------+----------------------------------------+-------------------+----------------+
 | **remora.air_temperature**           | Constant air temperature [C]           | Real number       | 23.567         |
 +--------------------------------------+----------------------------------------+-------------------+----------------+
-| **remora.air_humidity**              | Constant humidity [fraction or kg/kg]  | Real number       | 0.776          |
+| **remora.air_humidity**              | Constant humidity [fraction or g/kg]   | Real number       | 0.776          |
 +--------------------------------------+----------------------------------------+-------------------+----------------+
 | **remora.air_pressure**              | Constant air pressure [hPa]            | Real number       | 1013.48        |
 +--------------------------------------+----------------------------------------+-------------------+----------------+
@@ -2188,9 +2255,15 @@ still accepted for compatibility; setting one to true maps the corresponding
 is also accepted as an alias for ``longwave_is_net``; when true and no
 ``lwrad_type`` is provided, it selects ``netcdf`` to preserve existing inputs.
 
-The **qair_is_percent** flag should be set to true if the relative humidity
-in the NetCDF file is stored as a percentage (0-100) rather than as a
-fraction (0-1).
+Air humidity below 2 is read as a relative humidity fraction, and 2 or more as
+specific humidity in g/kg, as in ROMS. Specific humidity in kg/kg would be read
+as a very low relative humidity. Give specific humidity only when the longwave
+radiation is read or coupled: with ``remora.lwrad_type = computed``, the
+longwave formula reads the value as a fraction whatever its size. The
+**qair_is_percent** flag should be set to
+true if the relative humidity in the NetCDF file is stored as a percentage
+(0-100) rather than as a fraction (0-1). A coupling driver supplies relative
+humidity as a fraction.
 
 Numerical Algorithms
 ====================
@@ -2217,6 +2290,42 @@ List of Parameters
 |                                               |                             |                   |             |
 |                                               | of momenta                  |                   |             |
 +-----------------------------------------------+-----------------------------+-------------------+-------------+
+| **remora.vert_adv_implicit**                  | Advect the part of the      | true / false      | false       |
+|                                               |                             |                   |             |
+|                                               | vertical volume flux that   |                   |             |
+|                                               |                             |                   |             |
+|                                               | would exceed the Courant    |                   |             |
+|                                               |                             |                   |             |
+|                                               | limit implicitly            |                   |             |
++-----------------------------------------------+-----------------------------+-------------------+-------------+
+| **remora.vert_adv_cu_max**                    | Courant limit for the       | Positive number   | 1.0         |
+|                                               |                             |                   |             |
+|                                               | explicit part: tracers      |                   |             |
++-----------------------------------------------+-----------------------------+-------------------+-------------+
+| **remora.vert_adv_cu_max_uv**                 | Courant limit for the       | Positive number   | 0.5         |
+|                                               |                             |                   |             |
+|                                               | explicit part: u and v      |                   |             |
++-----------------------------------------------+-----------------------------+-------------------+-------------+
+
+With **remora.vert_adv_implicit**, REMORA splits the vertical volume flux in each column into an
+explicit part, advected with the usual scheme, and an implicit remainder, advected with first-order
+upwind differences and backward Euler (one tridiagonal solve per column). This is the adaptive
+implicit vertical advection of ucla-roms (Shchepetkin 2015, *Ocean Modelling* 91).
+
+- Where the explicit Courant number at a w-level stays below 0.6 of the limit, all of the flux is
+  explicit. The Courant number counts the vertical flux and the larger horizontal outflow of the two
+  cells the level separates. So where Courant numbers are low, results change only at round-off.
+- Above that, the explicit part levels off smoothly and never takes the Courant number past the
+  limit.
+- The thickness the implicit solve uses is the one the explicit update divided by, so a uniform
+  tracer stays uniform.
+- Momentum takes a lower limit by default because it is stepped with AB3.
+- GLS advects tke and gls with the implicit part too, with first-order upwind differences in its
+  implicit vertical solve.
+
+This lets thin layers, such as those near the surface in shallow water on a strongly stretched
+grid, take a step that explicit vertical advection could not. Where the implicit part acts, it is
+more diffusive than explicit advection at a shorter step.
 
 Vertical Stretch parameters
 ===========================

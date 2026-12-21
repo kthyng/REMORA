@@ -274,7 +274,7 @@ public:
      *                    Uwind/Vwind: eastward and northward 10-m winds [m/s], turned
      *                    here onto the grid's axes with the grid angle (both or neither);
      *                    Pair: mean sea-level pressure [Pa, converted to mb];
-     *                    Qair: near-surface specific humidity [kg/kg];
+     *                    Qair: near-surface relative humidity [0-1];
      *                    Tair: 2-m air temperature [K, converted to degC];
      *                    Cloud: cloud fraction [0-1];
      *                    Rain: precipitation rate [kg/m^2/s];
@@ -282,6 +282,9 @@ public:
      *                    Missing lanes (null pointer or index out of range) are skipped;
      *                    driver_atmos_state_from_driver tracks populated lanes for the
      *                    bulk-flux parameterization fallback logic.
+     *                    A negative Qair means the atmosphere has no value for that cell;
+     *                    the cell takes remora.air_humidity (solverChoice.Hair). The
+     *                    negative values are replaced in states itself.
      * @param[in] time    Current ocean model time (unused; retained for driver
      *                    interface conformance).
      */
@@ -312,7 +315,8 @@ public:
      * interpolated from the level below. Levels past the end of states are filled from the
      * level below. coverage[0] is not read. A lane given on level 0 must be given on every
      * level in states. After a regrid every finer level takes level 0's values until the
-     * next exchange.
+     * next exchange. A negative Qair is replaced on every level, as in
+     * ApplyAtmosphericStates, before any interpolation.
      */
     void ApplyAtmosphericStatesOnLevels (const amrex::Vector<amrex::Vector<amrex::MultiFab*>>& states,
                                          const amrex::Vector<const amrex::MultiFab*>& coverage,
@@ -684,7 +688,7 @@ public:
     amrex::Vector<std::unique_ptr<amrex::MultiFab>> vec_vwind;
     /** \brief Air temperature [°C], defined at rho-points */
     amrex::Vector<std::unique_ptr<amrex::MultiFab>> vec_Tair;
-    /** \brief Specific humidity [kg/kg], defined at rho-points */
+    /** \brief Relative humidity [0-1], or specific humidity [g/kg] if >= 2, at rho-points */
     amrex::Vector<std::unique_ptr<amrex::MultiFab>> vec_qair;
     /** \brief Air pressure [mb], defined at rho-points */
     amrex::Vector<std::unique_ptr<amrex::MultiFab>> vec_Pair;
@@ -770,9 +774,12 @@ public:
     /** \brief see vec_Dvbar_old (2D) */
     amrex::Vector<std::unique_ptr<amrex::MultiFab>> vec_Dvbar_new;
     /** \brief per level, whether vec_Dubar_new and vec_Dvbar_new hold no previous step's flux
-     *         (just allocated, or a restart from a checkpoint without them), so the next
-     *         store_2d_flux sets the old snapshot to the new one instead of to that zero */
+     *         (just allocated, its finer level removed, or a restart from a checkpoint without
+     *         them), so the next store_2d_flux sets the old snapshot to the new one instead of
+     *         to that zero */
     amrex::Vector<int> Dubar_fresh;
+    /** \brief per level, the time steps over which vec_Dubar_new and vec_Dubar_old are averages */
+    amrex::Vector<amrex::Real> Dubar_dt, Dubar_dt_old;
     /** \brief free surface at the start and end of this level's step, every leapfrog
      *         component holding the same value. What a subcycled finer level interpolates
      *         in time to get its contact points, as ROMS's put_refine2d does (2D) */
@@ -888,6 +895,9 @@ public:
 
     /** \brief additional scratch space for calculations on temp, salt, etc */
     amrex::Vector<std::unique_ptr<amrex::MultiFab>> vec_sstore;
+    /** implicit part of W (remora.vert_adv_implicit): prestep's, for the momentum update at
+     *  the start of advance_3d, then advance_3d's own, for the tracers */
+    amrex::Vector<std::unique_ptr<amrex::MultiFab>> vec_Wi;
 
     /** \brief density perturbation */
     amrex::Vector<std::unique_ptr<amrex::MultiFab>> vec_rhoS;
@@ -954,29 +964,47 @@ public:
                            int lev, const amrex::MultiFab& src, const amrex::MultiFab& like);
 
     /** \brief set this level's barotropic contact points from its parent, mass-conservingly */
-    void set_2d_cf_bcs (int lev, amrex::Real time, int know, int knew);
+    void set_2d_cf_bcs (int lev, amrex::Real time, int know, int knew, amrex::Real frac);
 
     /** \brief impose the parent's barotropic mass flux on the coarse-fine interface faces */
     void set_2d_cf_flux (int lev, amrex::Real time,
-                         amrex::MultiFab& mf_DUon, amrex::MultiFab& mf_DVom);
+                         amrex::MultiFab& mf_DUon, amrex::MultiFab& mf_DVom, amrex::Real frac);
+
+    /** \brief centroid in time of the fast-step weights of DU_avg2, in baroclinic steps */
+    amrex::Real flux_avg2_centroid () const;
+
+    /** \brief register this level's barotropic flux for the finer level as its step average
+     *         plus a linear trend that adds no transport over the step (cf_flux_trend) */
+    void register_flux_trend (int lev, amrex::Real time, amrex::Real dt_lev,
+                              REMORAFillPatcher& patcher, const amrex::MultiFab& flux_old,
+                              const amrex::MultiFab& flux_new);
 
     /** \brief store this level's barotropic mass flux per unit cell edge length */
-    void store_2d_flux (int lev);
+    void store_2d_flux (int lev, amrex::Real dt_lev);
 
     /** \brief the parent's barotropic flux per unit edge length on this level's interface
-     *         faces at time, as set_2d_cf_bcs and set_2d_cf_flux impose it */
+     *         faces at fraction frac of the step that starts at time, as set_2d_cf_bcs and
+     *         set_2d_cf_flux impose it */
     std::pair<const amrex::MultiFab*, const amrex::MultiFab*>
-    cf_interface_flux (int lev, amrex::Real time);
+    cf_interface_flux (int lev, amrex::Real time, amrex::Real frac);
 
-    /** \brief per level: the last cf_interface_flux result, with the coarse generation and
+    /** \brief per level: the last cf_interface_flux_at result, with the coarse generation and
      *         time it was made for */
     struct CFInterfaceFlux {
         std::unique_ptr<amrex::MultiFab> u, v;
         long gen = -1;
         long reg_u = -1, reg_v = -1;
         amrex::Real time = amrex::Real(0.0);
+        amrex::Real frac = amrex::Real(0.0);
     };
     amrex::Vector<CFInterfaceFlux> cf_iface_flux;
+    /** \brief with cf_flux_trend, the flux at the end of this level's step, and at the last
+     *         fast step asked for */
+    amrex::Vector<CFInterfaceFlux> cf_iface_flux_end, cf_iface_flux_now;
+
+    /** \brief the parent's flux on the interface faces at time, kept in store */
+    std::pair<const amrex::MultiFab*, const amrex::MultiFab*>
+    cf_interface_flux_at (int lev, amrex::Real time, amrex::Vector<CFInterfaceFlux>& store);
 
     /** \brief apply the lev/lev+1 tracer flux correction onto lev */
     void reflux_to (int lev);
@@ -1118,6 +1146,7 @@ public:
                         const amrex::Array4<amrex::Real      >& Huon,
                         const amrex::Array4<amrex::Real      >& Hvom,
                         const amrex::Array4<amrex::Real const>& W,
+                        const amrex::Array4<amrex::Real const>& Wi,
                         const amrex::Array4<amrex::Real      >& FC,
                         const amrex::Array4<amrex::Real      >& sstore,
                         const amrex::Array4<amrex::Real const>& pm,
@@ -1127,7 +1156,7 @@ public:
                         const amrex::Array4<int         const>& river_pos,
                         const amrex::Array4<amrex::Real const>& river_source,
                         int iic, int ntfirst, int nrhs, int N,
-                        const amrex::Real dt_lev);
+                        const amrex::Real dtau);
 
     /** \brief RHS terms for tracer */
     void rhs_t_3d (int lev,
@@ -1260,7 +1289,8 @@ public:
                         const amrex::Array4<amrex::Real const>& pm,
                         const amrex::Array4<amrex::Real const>& pn,
                         const int iic, const int ntfirst, const int nnew, int nstp, int nrhs, int N,
-                        const amrex::Real lambda, const amrex::Real dt_lev);
+                        const amrex::Real lambda, const amrex::Real dt_lev,
+                        const bool bstr_implicit = false);
 
     /** \brief Calculate effects of vertical viscosity or diffusivity */
     void vert_visc_3d (const amrex::Box& bx,
@@ -1269,7 +1299,10 @@ public:
                        const amrex::Array4<amrex::Real const>& Hz,
                        const amrex::Array4<amrex::Real const>& Akv,
                        const int nnew, const int N,
-                       const amrex::Real dt_lev);
+                       const amrex::Real dt_lev,
+                       const amrex::Array4<amrex::Real const>& bstr = amrex::Array4<amrex::Real const>{},
+                       const amrex::Array4<amrex::Real const>& vel_old = amrex::Array4<amrex::Real const>{},
+                       const bool drag_implicit = false);
 
     /** \brief Vertical volume flux W from the horizontal mass flux divergence */
     static void compute_W (const amrex::Box& bx2d,
@@ -1279,6 +1312,29 @@ public:
                            const amrex::Array4<amrex::Real const>& z_w,
                            const amrex::Array4<amrex::Real const>& h,
                            const int N);
+
+    /** \brief Split W into explicit and implicit parts (adaptive implicit vertical advection) */
+    static void split_W (const amrex::Box& bx2d,
+                         const amrex::Array4<amrex::Real const>& W,
+                         const amrex::Array4<amrex::Real      >& We,
+                         const amrex::Array4<amrex::Real      >& Wi,
+                         const amrex::Array4<amrex::Real const>& Huon,
+                         const amrex::Array4<amrex::Real const>& Hvom,
+                         const amrex::Array4<amrex::Real const>& Hz,
+                         const amrex::Array4<amrex::Real const>& pm,
+                         const amrex::Array4<amrex::Real const>& pn,
+                         const amrex::Array4<amrex::Real const>& mskr,
+                         const int N, const amrex::Real dtau, const amrex::Real cu_max);
+
+    /** \brief Implicit upwind vertical advection with the implicit part of W */
+    static void implicit_vert_adv (const amrex::Box& phi_bx,
+                                   const int ioff, const int joff,
+                                   const amrex::Array4<amrex::Real      >& phi,
+                                   const amrex::Array4<amrex::Real const>& Hd,
+                                   const amrex::Array4<amrex::Real const>& Wi,
+                                   const amrex::Array4<amrex::Real const>& pm,
+                                   const amrex::Array4<amrex::Real const>& pn,
+                                   const int nnew, const int N, const amrex::Real dtau);
 
     /** \brief Velocity across the w-levels (omega, m/s) from the given mass fluxes */
     void compute_omega (int lev, amrex::MultiFab& mf_omega,
@@ -1713,6 +1769,14 @@ public:
     amrex::MultiFab& coarse_for_interp (int crse_lev, amrex::MultiFab& crse,
                                         amrex::MultiFab& scratch, bool reuse = false);
 
+    /** \brief whether, in lockstep, components 0 and 1 of the barotropic fields of level lev
+     *         and its parent hold each other's fast steps */
+    bool lockstep_bar_slots_swapped (int lev) const;
+
+    /** \brief the parent's ubar, vbar or zeta, ordered as level lev orders its components */
+    amrex::MultiFab& coarse_bar_slots (int lev, amrex::MultiFab& crse,
+                                       amrex::MultiFab& scratch) const;
+
     /** \brief Exchange the ghost cells of coarse data a fill reads, once per freeze of the
      *         level when reuse is set */
     void exchange_coarse (int crse_lev, amrex::MultiFab& crse, bool reuse);
@@ -2076,7 +2140,7 @@ private:
     std::unique_ptr<NCTimeSeries> Vwind_data_from_file;
     /** \brief Data container for air temperature read from file */
     std::unique_ptr<NCTimeSeries> Tair_data_from_file;
-    /** \brief Data container for specific humidity read from file */
+    /** \brief Data container for air humidity read from file */
     std::unique_ptr<NCTimeSeries> qair_data_from_file;
     /** \brief Data container for air pressure read from file */
     std::unique_ptr<NCTimeSeries> Pair_data_from_file;
@@ -2328,6 +2392,8 @@ private:
      *         of the barotropic fluxes when it is set and set_2d_cf_flux does not run;
      *         reset before each set of fast steps. */
     amrex::Vector<amrex::Array<int,3>> uvbar_exchanged_after_bcs;
+    /** \brief whether the ubar and vbar boundary conditions need no exchange after them */
+    bool uvbar_bcs_fill_ghost_faces () const;
     void reset_uvbar_exchanged (int lev) {
         if (int(uvbar_exchanged_after_bcs.size()) <= lev) {
             uvbar_exchanged_after_bcs.resize(lev+1);
@@ -2339,6 +2405,11 @@ private:
      *         interface, rather than holding its step average. Off matches most ROMS
      *         configurations. */
     bool time_interp_flux = false;
+
+    /** \brief let the parent's barotropic mass flux at the coarse-fine interface follow its
+     *         trend in time at every fast step, with the parent's step average as its mean,
+     *         rather than holding that average. Off matches ROMS. */
+    int cf_flux_trend = 0;
 
     /** \brief impose the parent's barotropic mass flux on DUon/DVom at the coarse-fine
      *         interface, rather than relying on the velocity written by set_2d_cf_bcs being

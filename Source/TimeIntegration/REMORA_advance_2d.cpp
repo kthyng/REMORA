@@ -561,6 +561,30 @@ struct MomentumStep : ScratchFields
     }
 };
 } // namespace
+
+/**
+ * Whether the boundary conditions of ubar and vbar leave every ghost face inside the domain equal
+ * to the value its own box holds, so that no exchange has to follow them. Only the conditions on
+ * the velocity normal to a side write faces of the domain itself. The fixed-value and gradient
+ * ones also fill the box's outermost ghost rows (face_shrink in impose_xvel_bcs), and the
+ * reflecting ones leave the domain face alone. Radiation conditions and those that read boundary
+ * data do not fill the outermost rows.
+ */
+bool
+REMORA::uvbar_bcs_fill_ghost_faces () const
+{
+    const auto local = [] (int type) {
+        return type == REMORABCType::ext_dir || type == REMORABCType::foextrap
+            || type == REMORABCType::reflect_even || type == REMORABCType::reflect_odd;
+    };
+    for (int dir = 0; dir < 2; ++dir) {
+        if (geom[0].isPeriodic(dir)) { continue; }
+        const BCRec& bc = domain_bcs_type[(dir == 0) ? ubar_bc() : vbar_bc()];
+        if (!local(bc.lo(dir)) || !local(bc.hi(dir))) { return false; }
+    }
+    return true;
+}
+
 /** Nonlinear shallow-water rpimitive equations predictor (Leap-frog) and
  * corrector (Adams-Moulton) time-stepping engine. Corresponds to Nonlinear/step2d_LF_AM3.h
  * in ROMS.
@@ -787,7 +811,10 @@ REMORA::advance_2d (int lev,
 #endif
     if (cf_flux || exchange_flux || clim_update) { box_local.reset(); }
     if (cf_flux) {
-        set_2d_cf_flux(lev, t_old[lev], mf_DUon, mf_DVom);
+        // The fluxes are those of component krhs: the start of the fast step in a predictor,
+        // its end in a corrector
+        const int iif_flux = predictor_2d_step ? my_iif : my_iif+1;
+        set_2d_cf_flux(lev, t_old[lev], mf_DUon, mf_DVom, Real(iif_flux)/Real(ndtfast));
     }
     if (exchange_flux) {
         // One exchange for both so their messages are in flight together
@@ -1320,20 +1347,22 @@ REMORA::advance_2d (int lev,
         rivers = solverChoice.do_rivers;
 #endif
         const bool set_before_exchange = lev > 0 && set_2d_now && !rivers && cf_2d_interior(lev);
+        // Component knew is at the end of the fast step
+        const Real cf_frac = Real(my_iif+1) / Real(ndtfast);
         const auto set_interface = [&] () {
             // With the fill cache on, the parent's interface flux and the ghost band are kept
             // and rebuilt, with exchanges, only when their inputs change. Building them first
             // leaves loops that read and write only each box's own data.
             std::optional<BoxLocalLoops> iface_local;
             if (cf_2d_fill_cache == 1) {
-                cf_interface_flux(lev, t_old[lev]);
+                cf_interface_flux(lev, t_old[lev], cf_frac);
                 if (cf_fill_all_kcomp) { cf_ghost_band(lev, 2, *vec_zeta[lev]); }
                 iface_local.emplace();
             }
             if (cf_fill_all_kcomp) {
                 fill_ghost_kcomps(*vec_zeta[lev], knew, cf_ghost_band(lev, 2, *vec_zeta[lev]));
             }
-            set_2d_cf_bcs(lev, t_old[lev], know, knew);
+            set_2d_cf_bcs(lev, t_old[lev], know, knew, cf_frac);
         };
         bool interface_set = false;
 
@@ -1393,11 +1422,13 @@ REMORA::advance_2d (int lev,
         }
 
         // Replace the interface faces the FillPatchers just set from the parent's ubar with
-        // the parent's mass flux, which conserves mass. Must follow the FillPatch.
-        if (set_2d_now && interface_set) {
+        // the parent's mass flux, which conserves mass. Must follow the FillPatch. On level 0,
+        // where set_2d_cf_bcs does nothing, the exchange is needed only when the boundary
+        // conditions leave ghost faces that differ from their owners' values.
+        if ((set_2d_now && interface_set) || (lev == 0 && uvbar_bcs_fill_ghost_faces())) {
             uvbar_exchanged_after_bcs[lev][knew] = 1;
         } else if (set_2d_now) {
-            set_2d_cf_bcs(lev, t_old[lev], know, knew);
+            set_2d_cf_bcs(lev, t_old[lev], know, knew, cf_frac);
             // set_2d_cf_bcs writes each box's own interface faces. Where a box boundary meets
             // the interface, the neighbouring box's ghost copy of that face still holds the
             // FillPatch value, and the shared face between the two boxes would be advanced
@@ -1462,9 +1493,14 @@ REMORA::advance_2d (int lev,
                                                     vec_vbar[lev]->nGrowVect()},
                                     Vector<Periodicity>{per, per});
             } else {
-                FillPatchNoBC(lev, t_old[lev], *vec_ubar[lev], GetVecOfPtrs(vec_ubar), bdy_ubar(),
+                MultiFab ubar_scratch, vbar_scratch;
+                Vector<MultiFab*> ubar_levs = GetVecOfPtrs(vec_ubar);
+                Vector<MultiFab*> vbar_levs = GetVecOfPtrs(vec_vbar);
+                ubar_levs[lev-1] = &coarse_bar_slots(lev, *vec_ubar[lev-1], ubar_scratch);
+                vbar_levs[lev-1] = &coarse_bar_slots(lev, *vec_vbar[lev-1], vbar_scratch);
+                FillPatchNoBC(lev, t_old[lev], *vec_ubar[lev], ubar_levs, bdy_ubar(),
                           knew, false,false);
-                FillPatchNoBC(lev, t_old[lev], *vec_vbar[lev], GetVecOfPtrs(vec_vbar), bdy_vbar(),
+                FillPatchNoBC(lev, t_old[lev], *vec_vbar[lev], vbar_levs, bdy_vbar(),
                           knew, false,false);
             }
         }
@@ -1574,21 +1610,30 @@ REMORA::fill_2d_from_parent (int lev, Real time, int knew, int know, Real dt2d,
                              const MultiFab& ubar_know, const MultiFab& vbar_know,
                              const MultiFab& zeta_know)
 {
+    // In lockstep the parent's components may be ordered differently (coarse_bar_slots)
+    MultiFab ubar_scratch, vbar_scratch, zeta_scratch;
+    Vector<MultiFab*> ubar_levs = GetVecOfPtrs(vec_ubar);
+    Vector<MultiFab*> vbar_levs = GetVecOfPtrs(vec_vbar);
+    Vector<MultiFab*> zeta_levs = GetVecOfPtrs(vec_zeta);
+    ubar_levs[lev-1] = &coarse_bar_slots(lev, *vec_ubar[lev-1], ubar_scratch);
+    vbar_levs[lev-1] = &coarse_bar_slots(lev, *vec_vbar[lev-1], vbar_scratch);
+    zeta_levs[lev-1] = &coarse_bar_slots(lev, *vec_zeta[lev-1], zeta_scratch);
+
     // The last argument names the cf_2d_cache slot: within a parent step these fills
     // repeat for the same few (component, time) pairs
-    FillPatch(lev, time, *vec_ubar[lev], GetVecOfPtrs(vec_ubar), ubar_bc(), bdy_ubar(),
+    FillPatch(lev, time, *vec_ubar[lev], ubar_levs, ubar_bc(), bdy_ubar(),
               knew, false,true, 0,know, dt2d, ubar_know, {}, {}, 0);
-    FillPatch(lev, time, *vec_vbar[lev], GetVecOfPtrs(vec_vbar), vbar_bc(), bdy_vbar(),
+    FillPatch(lev, time, *vec_vbar[lev], vbar_levs, vbar_bc(), bdy_vbar(),
               knew, false,true, 0,know, dt2d, vbar_know, {}, {}, 1);
     // With the snapshot pair the coarse contribution is interpolated onto the fill time,
     // which timeStep guarantees lies inside the parent's step; without it FillPatch falls
     // back to the parent frozen at the end of that step. See roll_2d_snapshot.
     if (zeta_fill_from_snapshots(lev)) {
-        FillPatch(lev, time, *vec_zeta[lev], GetVecOfPtrs(vec_zeta), zeta_bc(), bdy_zeta(),
+        FillPatch(lev, time, *vec_zeta[lev], zeta_levs, zeta_bc(), bdy_zeta(),
                   knew, false,false, 0,know, dt2d, zeta_know,
                   GetVecOfPtrs(vec_zeta_crse_old), GetVecOfPtrs(vec_zeta_crse_new), 2);
     } else {
-        FillPatch(lev, time, *vec_zeta[lev], GetVecOfPtrs(vec_zeta), zeta_bc(), bdy_zeta(),
+        FillPatch(lev, time, *vec_zeta[lev], zeta_levs, zeta_bc(), bdy_zeta(),
                   knew, false,false, 0,know, dt2d, zeta_know, {}, {}, 2);
     }
 }

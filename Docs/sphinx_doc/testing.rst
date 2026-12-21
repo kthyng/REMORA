@@ -36,14 +36,22 @@ While performing a ``cmake -LAH ..`` command will give descriptions of every opt
 
 **REMORA_ENABLE_FCOMPARE** -- builds the ``fcompare`` utility from AMReX as well as the executable(s), to allow for testing differences between plot files. The tests that compare plotfiles or check their extrema fail without it, and CMake warns when the tests are enabled with this option off
 
+**REMORA_ENABLE_ASSERTIONS** -- checks ``AMREX_ASSERT`` in any build type. Debug builds check them anyway. CI does not turn it on: with assertions, GCC 15 warns (-Wstringop-overflow) inside AMReX's bounds-check message in amrex::Vector, and the CI jobs fail on warnings
+
 **REMORA_ENABLE_TESTS** -- enables the base level regression test suite that will check whether each test will run its executable to completion successfully, and the unit tests in ``Tests/Unit``
 
-**REMORA_DATA_DIR** -- path to a checkout of `REMORA-data <https://github.com/remora-ocean/REMORA-data>`_. In a build with ``REMORA_ENABLE_PNETCDF``, it adds the IdealMiniGrid, IdealRivGrid, BioToy and Dogbone tests, which read the NetCDF files in its ``IdealMiniGrid``, ``IdealRivGrid``, ``BioToy`` and ``Dogbone`` directories (see :ref:`sec:ci-netcdf-data-tests`). Only those directories are needed:
+**REMORA_DATA_DIR** -- path to a checkout of `REMORA-data <https://github.com/remora-ocean/REMORA-data>`_. In a build with ``REMORA_ENABLE_PNETCDF``, it adds the IdealMiniGrid, IdealRivGrid, BioToy and Dogbone tests, which read the NetCDF files in its ``IdealMiniGrid``, ``IdealRivGrid``, ``BioToy`` and ``Dogbone`` directories (see :ref:`sec:ci-netcdf-data-tests`). The tests need only the files listed in ``Tests/REMORA_data_files.txt``, from the REMORA-data commit it names, and configuring stops with an error if ``REMORA_DATA_DIR`` is set but lacks any of them. To check out just those files, as the PnetCDF workflow does:
 
 ::
 
-  git clone --depth 1 --filter=blob:none --sparse https://github.com/remora-ocean/REMORA-data.git
-  git -C REMORA-data sparse-checkout set IdealMiniGrid IdealRivGrid BioToy Dogbone
+  list=<REMORA>/Tests/REMORA_data_files.txt
+  sha=$(sed -n 's/^# commit //p' $list)
+  git clone --depth 1 --filter=blob:none --no-checkout https://github.com/remora-ocean/REMORA-data.git
+  git -C REMORA-data fetch --depth 1 --filter=blob:none origin $sha
+  git -C REMORA-data sparse-checkout set --no-cone --stdin < $list
+  git -C REMORA-data checkout --detach $sha
+
+When a test starts reading another REMORA-data file, or the data move to a newer commit, update ``Tests/REMORA_data_files.txt``.
 
 
 Building the Tests
@@ -70,6 +78,14 @@ where a regex string can be used to run specific sets of tests. ``-j`` where CTe
 parallel based on how many processes each test is specified to use and fit them into the amount of cores available
 on the machine.
 Output for the last set of tests run is available in the ``Build`` directory in ``Testing/Temporary/LastTest.log``.
+
+The tests labelled ``debug`` are a short list, about ten minutes in a Debug build, chosen to reach each
+part of the code: ``ctest -L debug``. CI runs the full suite in Release (the PnetCDF and Windows
+workflows) and only this list in Debug (the Linux GCC workflow, built without PnetCDF), where AMReX
+checks array bounds and ``AMREX_ASSERT`` and fills new arrays with NaN. The list is ``DEBUG_TESTS`` at
+the end of ``Tests/CTestList.cmake``; when new code is reached by none of its tests, add a short case
+that reaches it. The suite also passes ``fab.do_initval=1``, so Release runs fill new arrays with NaN
+as well.
 
 .. _gls-closure-tests:
 
@@ -117,7 +133,9 @@ Run ``ctest -R GLS_regrid_ --output-on-failure`` for these channel-based checks:
 - ``GLS_regrid_lockstep`` and ``GLS_regrid_subcycle`` assert exact preservation of
   retained turbulence fields, coarse latest-slot mapping into both new history slots,
   and transfer of predictor values including endpoints.
-  A new patch spanning the periodic direction must have ghosts equal to their images.
+  In a new patch spanning the periodic direction, and in one widened to span it, the ghosts
+  of the GLS fields, tracers, velocities and momentum right-hand sides must equal their
+  periodic images.
   The per-step ghost fill, given distinct constants in the two coarse history slots, must
   put the value at the fine time (interpolated in time when subcycling, the latest in
   lockstep) into the coarse-fine ghost cells of both fine history slots.
@@ -130,6 +148,14 @@ Run ``ctest -R GLS_regrid_ --output-on-failure`` for these channel-based checks:
   identical final plotfiles and valid checkpoint values, including every GLS component.
 
 These tests need no NetCDF files or gold plotfiles and run with invalid-operation traps on.
+
+Six tests cover **remora.gls_max_dt** (see :ref:`sec:ci-gls-max-dt-tests`). On
+``BoundaryLayer``, a limit equal to the step must reproduce the default, and a limit of a fifth of
+the step must change the answer. With sub-steps, a stretched upwelling case at 600 s steps must stay
+close to the same case at 150 s steps (``Upwelling_GLS_stretched_gls_max_dt``), also with
+**remora.vert_adv_implicit** forced on (``Upwelling_GLS_stretched_gls_max_dt_vert_adv_implicit``).
+A negative limit, and one that needs more than 1000 sub-steps a step, must stop the run. Run them
+with ``ctest -R gls_max_dt --output-on-failure``.
 
 Whole-run comparison with ROMS
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -159,6 +185,28 @@ Run long enough for interior TKE to exceed its floor; otherwise an apparently
 close TKE comparison can miss differences in the evolving turbulence. Agreement
 of the isolated closure equations does not establish agreement of the complete
 models.
+
+Implicit vertical advection checks
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+Run ``ctest -R vert_adv_implicit --output-on-failure`` for the two checks of
+**remora.vert_adv_implicit**, with the split forced on by low Courant limits (see
+:ref:`sec:ci-vert-adv-implicit-tests`). ``Upwelling_GLS_vert_adv_implicit`` checks that uniform
+salinity stays uniform, and ``Advection_ML_conservation_vert_adv_implicit`` that a two-level
+subcycled run with refluxing conserves its tracer. Each also runs its case with the option off and
+fails if the answer is unchanged, so neither can pass because the split never engaged. Neither
+checks the implicit terms in the tke and gls solves.
+
+Implicit bottom drag checks
+~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+Run ``ctest -R implicit_bdrag --output-on-failure`` for the three checks of
+**remora.implicit_bdrag** (see :ref:`sec:ci-implicit-bdrag-tests`).
+``DogboneAnalytic_implicit_bdrag_no_drag`` requires the option to give the explicit answer when
+there is no drag, and ``DogboneAnalytic_implicit_bdrag_engaged`` requires it to change the answer
+when there is. ``DoublyPeriodic_implicit_bdrag_long_step`` requires a wind-driven column to reach,
+at a step where explicit drag grows without bound, the steady state that explicit drag reaches at
+a quarter of that step.
 
 Adding Tests
 ~~~~~~~~~~~~
@@ -224,7 +272,9 @@ say the baseline was right, and it cannot notice a feature that has silently sto
 ``add_test_abort``
     Assert that a misconfigured input fails, and fails for the stated reason. The run must exit nonzero and
     the log must contain the given plain-text substring, so a successful run, a different abort, and a
-    segfault all fail the test. Prefer this to ``WILL_FAIL``, which any nonzero exit satisfies.
+    segfault all fail the test. Prefer this to ``WILL_FAIL``, which any nonzero exit satisfies. It runs
+    with ``amrex.signal_handling=0``, so the abort writes no backtrace: AMReX's handler runs ``addr2line``
+    on each frame, which took several seconds a test.
 
 ``add_test_r_selfcompare``
     Run one input twice under two sets of command-line options and require the plotfiles to agree to
@@ -236,7 +286,10 @@ say the baseline was right, and it cannot notice a feature that has silently sto
     Run one input twice under two sets of command-line options and require both plotfiles to exist and
     to *differ* beyond 1e-11. For an option whose point is to change the answer, without a gold file: an
     option that silently does nothing makes the runs agree. The test fails if ``fcompare`` has not been
-    built, since a comparison that cannot run does not show a difference.
+    built, since a comparison that cannot run does not show a difference. Optional trailing arguments
+    also check the second run, so a feature's own property and the check that it is engaged share one
+    pair of runs: ``EXTREMA <tol> <var> <min> <max> ...`` as ``add_test_extrema``, or
+    ``CONSERVATION <column> <bound> <below|above> ...`` as ``add_test_conservation``.
 
 ``add_test_restart``
     Run an input to the end with a checkpoint partway, restart a second run from the named checkpoint,

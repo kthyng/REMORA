@@ -1013,7 +1013,7 @@ void REMORA::init_stuff (int lev, const BoxArray& ba, const DistributionMapping&
         vec_uwind[lev].reset(new MultiFab(ba2d,dm,1,IntVect(NGROW,NGROW,0))); //2d, surface wind u
         vec_vwind[lev].reset(new MultiFab(ba2d,dm,1,IntVect(NGROW,NGROW,0))); //2d, surface wind v
         vec_Tair[lev].reset(new MultiFab(ba2d,dm,1,IntVect(NGROW,NGROW,0)));  //2d, air temperature
-        vec_qair[lev].reset(new MultiFab(ba2d,dm,1,IntVect(NGROW,NGROW,0)));  //2d, specific humidity
+        vec_qair[lev].reset(new MultiFab(ba2d,dm,1,IntVect(NGROW,NGROW,0)));  //2d, air humidity
         vec_Pair[lev].reset(new MultiFab(ba2d,dm,1,IntVect(NGROW,NGROW,0)));  //2d, air pressure
         vec_srflx[lev].reset(new MultiFab(ba2d,dm,1,IntVect(NGROW,NGROW,0))); //2d, shortwave radiation flux
         vec_longwave_down[lev].reset(new MultiFab(ba2d,dm,1,IntVect(NGROW,NGROW,0))); //2d, external longwave radiation flux
@@ -1030,7 +1030,7 @@ void REMORA::init_stuff (int lev, const BoxArray& ba, const DistributionMapping&
         vec_uwind[lev]->setVal(solverChoice.Uwind);
         vec_vwind[lev]->setVal(solverChoice.Vwind);
         vec_Tair[lev]->setVal(solverChoice.Tair);
-        vec_qair[lev]->setVal(solverChoice.Hair); // Hair can be specific humidity or RH
+        vec_qair[lev]->setVal(solverChoice.Hair); // RH [0-1], or specific humidity [g/kg] if >= 2
         vec_Pair[lev]->setVal(solverChoice.Pair);
         vec_srflx[lev]->setVal(solverChoice.srflux);
         vec_longwave_down[lev]->setVal(solverChoice.longwave_rad);
@@ -1072,7 +1072,11 @@ void REMORA::init_stuff (int lev, const BoxArray& ba, const DistributionMapping&
     vec_Dubar_new[lev]->setVal(zero);
     vec_Dvbar_old[lev]->setVal(zero);
     vec_Dvbar_new[lev]->setVal(zero);
-    if (int(Dubar_fresh.size()) <= lev) { Dubar_fresh.resize(lev+1); }
+    if (int(Dubar_fresh.size()) <= lev) {
+        Dubar_fresh.resize(lev+1);
+        Dubar_dt.resize(lev+1, zero);
+        Dubar_dt_old.resize(lev+1, zero);
+    }
     Dubar_fresh[lev] = 1;
     vec_rubar[lev]->setVal(zero);
     vec_rvbar[lev]->setVal(zero);
@@ -1128,6 +1132,8 @@ REMORA::ClearLevel (int lev)
         for (auto& b : cf_band[lev]) { b = MaskPoints{}; }
     }
     if (lev < int(cf_iface_flux.size())) { cf_iface_flux[lev] = CFInterfaceFlux{}; }
+    if (lev < int(cf_iface_flux_end.size())) { cf_iface_flux_end[lev] = CFInterfaceFlux{}; }
+    if (lev < int(cf_iface_flux_now.size())) { cf_iface_flux_now[lev] = CFInterfaceFlux{}; }
     if (lev < int(crse_interp_entries.size())) { crse_interp_entries[lev].clear(); }
     if (lev < int(crse_frozen.size())) { crse_frozen[lev] = 0; }
     // The parent's free-surface snapshots and barotropic flux, which this level interpolates in
@@ -1199,7 +1205,7 @@ REMORA::set_grid_scale (int lev)
                 vec[lev].reset(new MultiFab(c.layout->boxArray(), c.layout->DistributionMap(),
                                             1, c.layout->nGrowVect()));
                 interp_staggered_coords_from_coarse(lev, *vec[lev], *vec[lev-1], c.period);
-                vec[lev]->FillBoundary(geom[lev].periodicity());
+                fill_coordinate_ghost_cells(*vec[lev], geom[lev]);
             }
 
             int rrx = ref_ratio[lev-1][0];
